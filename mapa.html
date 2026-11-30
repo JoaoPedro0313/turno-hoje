@@ -326,6 +326,7 @@ body.sm-collapsed .sm-side:hover{z-index:1300}
             <span class="_s10"><span style="width:11px;height:11px;border-radius:50%;background:#d69e2e;display:inline-block;"></span>Programada</span>
             <span class="_s10"><span style="width:11px;height:11px;border-radius:50%;background:#e53e3e;display:inline-block;"></span>Paralisada</span>
             <span class="_s10"><span style="width:11px;height:11px;border-radius:50%;background:#718096;display:inline-block;"></span>Cancelada/Retirada</span>
+        <span class="_s10" id="mapa-legenda-aloj" style="display:none;"><span style="width:13px;height:13px;border-radius:4px;background:#1a365d;border:1.5px solid #fff;box-shadow:0 0 0 1px #1a365d;display:inline-block;"></span>Alojamento</span>
           </div>
           <button
             onclick="mapaAbrirModalMes()"
@@ -492,6 +493,7 @@ body.sm-collapsed .sm-side:hover{z-index:1300}
         <button onclick="mapaRotaAbrir()" style="padding:8px 16px;background:linear-gradient(135deg,#c05621,#dd6b20);color:#fff;border:none;border-radius:10px;font-family:'Barlow',sans-serif;font-size:0.75rem;font-weight:800;cursor:pointer;box-shadow:0 4px 14px rgba(192,86,33,0.4);display:flex;align-items:center;gap:6px;transition:all 0.15s;" onmouseover="this.style.opacity='0.9'" onmouseout="this.style.opacity='1'">🛣️ Traçar Rota</button>
         <button id="btn-toggle-satelite" onclick="mapaToggleSatelite()" style="padding:7px 14px;background:rgba(13,115,119,0.85);color:#fff;border:2px solid rgba(255,255,255,0.4);border-radius:10px;font-family:'Barlow',sans-serif;font-size:0.72rem;font-weight:800;cursor:pointer;backdrop-filter:blur(6px);display:flex;align-items:center;gap:6px;transition:all 0.15s;white-space:nowrap;" title="Alternar entre Satélite e Mapa">🗺️ Ver Mapa</button>
         <button onclick="mapaVerificarLocalizacoes()" style="padding:7px 14px;background:rgba(197,48,48,0.85);color:#fff;border:2px solid rgba(255,255,255,0.3);border-radius:10px;font-family:'Barlow',sans-serif;font-size:0.72rem;font-weight:800;cursor:pointer;backdrop-filter:blur(6px);display:flex;align-items:center;gap:6px;transition:all 0.15s;white-space:nowrap;" title="Verificar se localizações estão corretas">🔎 Verificar locais</button>
+      <button id="btn-alojamentos" onclick="mapaAlojAbrirPainel()" style="padding:7px 14px;background:rgba(26,54,93,0.9);color:#fff;border:2px solid rgba(255,255,255,0.35);border-radius:10px;font-family:'Barlow',sans-serif;font-size:0.72rem;font-weight:800;cursor:pointer;backdrop-filter:blur(6px);display:flex;align-items:center;gap:6px;transition:all 0.15s;white-space:nowrap;" title="Onde as turmas estão alojadas e a melhor obra para cada uma">🏠 Alojamentos</button>
       </div>
       <div id="mapa-placeholder" style="height:580px;display:none;flex-direction:column;align-items:center;justify-content:center;color:#aaa;font-family:'Barlow',sans-serif;">
         <div style="font-size:4rem;margin-bottom:16px;">&#128506;</div>
@@ -3663,6 +3665,32 @@ window.applyFontSize  = applyFontSize;
 })();
 // bancoDB e bancoDBInfo ja declarados no inicio do script
 let compMesFiltro = 'TODOS';
+/* Coordenadas de um link do Google Maps (ou de um texto com "lat, lon"). Aceita
+   ...!3d-11.18!4d-40.51 (o pino do lugar), ?q=, query=, ll=, destination=, center= e
+   .../@-11.18,-40.51,15z. Link curto (maps.app.goo.gl) não traz a coordenada: devolve null.
+   Era chamada em vários pontos do mapa sem existir, e uma célula com link dava erro. */
+function mapaExtrairCoordsDoLink(texto) {
+  const t = String(texto == null ? '' : texto).trim();
+  if (!t) return null;
+  let s = t;
+  try { s = decodeURIComponent(t); } catch (e) {}
+  const ok = (la, lo) => {
+    la = parseFloat(la); lo = parseFloat(lo);
+    return (isFinite(la) && isFinite(lo) && Math.abs(la) <= 90 && Math.abs(lo) <= 180 && !(la === 0 && lo === 0)) ? { lat: la, lon: lo } : null;
+  };
+  let m;
+  if ((m = s.match(/!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/))) return ok(m[1], m[2]);
+  if ((m = s.match(/[?&](?:q|query|ll|destination|daddr|center|sll)=(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/))) return ok(m[1], m[2]);
+  if ((m = s.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/))) return ok(m[1], m[2]);
+  if ((m = s.match(/(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/))) return ok(m[1], m[2]);
+  return null;
+}
+// Código da equipe que a planilha põe na obra (coluna CÓDIGO EQUIPE). Usado pelos alojamentos.
+function mapaCodEquipeDaObra(obj) {
+  if (!obj) return '';
+  return String(obj['CÓDIGO EQUIPE'] || obj['CODIGO EQUIPE'] || obj['CÓD. EQUIPE'] || obj['COD. EQUIPE']
+    || obj['CÓD EQUIPE'] || obj['COD EQUIPE'] || '').trim();
+}
 function mapaParseCoord(s) {
   if (!s) return null;
   let v = String(s).trim().split('\n')[0].trim();
@@ -3839,18 +3867,58 @@ data._headerLinha = headerIdx + 1;
 if (_controle) console.log('[mapa] '+(utdLabel||'?')+': '+_controle+' linha(s) de controle da planilha descartada(s).');
 data._ignoradas = _ignoradas;
 if (_ignoradas) console.warn('[mapa] '+(utdLabel||'?')+': '+_ignoradas+' linha(s) com dados ficaram de fora por não ter PEP OBRA (cabeçalho na linha '+(headerIdx+1)+').');
-// Mês declarado no topo da aba: as linhas-título ANTES do cabeçalho (PEP OBRA) e o
-// próprio cabeçalho. É por ele que o mapa confere se a aba é mesmo do mês aberto
-// (ver mapaConferirMesAba). Antes só valia "JUN/26" com barra: "DEZ.26", "DEZ 26" ou
-// "DEZEMBRO 2026" no topo eram ignorados, e o mapa ia buscar o mês no meio das obras.
+// Sinais do mês da aba, usados por mapaConferirMesAba:
+//  - _mesesTopo: meses escritos no topo (linhas-título antes do cabeçalho e o cabeçalho);
+//  - _mesDatas: o mês em que cai a maioria das datas das obras (FIM PREVISTO...);
+//  - _mesNosDados: o primeiro mês escrito nas obras (só para aba procurada pelo nome).
 try {
   data._mesesTopo = mapaMesesNasLinhas(rows, 0, headerIdx + 1, false);
   data._mesPlanilha = data._mesesTopo.length ? data._mesesTopo[0].rotulo : null;
-  // Primeiro mês escrito nas linhas de obra. Só conta para aba procurada pelo NOME.
   const _nosDados = mapaMesesNasLinhas(rows, headerIdx + 1, rows.length, true, 1);
   data._mesNosDados = _nosDados.length ? _nosDados[0] : null;
 } catch(e) { data._mesesTopo = []; data._mesPlanilha = null; data._mesNosDados = null; }
+try { data._mesDatas = mapaMesPelasDatas(data, headers); } catch(e) { data._mesDatas = null; }
 return data;
+}
+/* Mês de uma data da planilha: "25/12/2026", "25/12/26", "2026-12-25", "25-dez-2026" ou o
+   número de série do Sheets. Devolve "DEZ/26", ou null se não for data. */
+function mapaMesDeData(v) {
+  const t = String(v == null ? '' : v).trim().toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (!t) return null;
+  let m, mes = 0, ano = 0;
+  if ((m = t.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4}|\d{2})(?!\d)/))) { mes = +m[2]; ano = +m[3]; }
+  else if ((m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) { ano = +m[1]; mes = +m[2]; }
+  else if ((m = t.match(/^(\d{1,2})[\/.\- ]+(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)[A-Z.]*[\/.\- ]+(\d{4}|\d{2})(?!\d)/))) { mes = MESES_ORDER[m[2]]; ano = +m[3]; }
+  else if (/^\d{5}([.,]\d+)?$/.test(t)) {
+    const n = parseFloat(t.replace(',', '.'));
+    if (n > 36000 && n < 73000) { const d = new Date(Math.round((n - 25569) * 86400000)); mes = d.getUTCMonth() + 1; ano = d.getUTCFullYear(); }
+  }
+  if (ano > 0 && ano < 100) ano += 2000;
+  if (!(mes >= 1 && mes <= 12) || ano < 2000 || ano > 2100) return null;
+  return MESES_PT[mes] + '/' + String(ano).slice(-2);
+}
+/* Mês das obras de uma aba: o mês em que cai a maioria das datas da primeira coluna com
+   datas suficientes, nesta ordem: FIM PREVISTO, INÍCIO PREVISTO, DATA ENERGIZAÇÃO.
+   Na carteira de Jacobina, de jan. a dez./26, a maioria do FIM PREVISTO caiu no mês da
+   aba em todas as 12 (dez.: 68 de 72; nov.: 86 de 93). Precisa de 5 datas ou mais e de 60%
+   num mesmo mês; senão devolve rotulo null ("não decide"). */
+function mapaMesPelasDatas(obras, headers) {
+  const sem = h => String(h || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const achar = teste => (headers || []).find(h => h && teste(sem(h)));
+  const colunas = [
+    achar(h => /\bFIM\b/.test(h) && /PREVIST/.test(h)),
+    achar(h => /\b(INICIO|INCIO|INIC)\b/.test(h) && /PREVIST/.test(h)),
+    achar(h => /ENERGIZ/.test(h))
+  ].filter((c, i, a) => c && a.indexOf(c) === i);
+  for (const coluna of colunas) {
+    const cont = {};
+    let total = 0;
+    (obras || []).forEach(o => { const m = mapaMesDeData(o[coluna]); if (m) { cont[m] = (cont[m] || 0) + 1; total++; } });
+    if (total < 5) continue;
+    const [mes, n] = Object.entries(cont).sort((a, b) => b[1] - a[1])[0];
+    return { coluna, total, cont, rotulo: n / total >= 0.6 ? mes : null, maioria: mes, n };
+  }
+  return null;
 }
 /* Meses escritos num trecho da aba (linhas ini até fim-1), na ordem em que aparecem:
    [{ rotulo:'NOV/26', linha:2, coluna:'A', texto:'CARTEIRA DE OBRAS NOV/26' }], um por mês.
@@ -4733,24 +4801,36 @@ function mapaSemMarca(lista) {
     delete c._DE_LEITURA_ANTERIOR; return c;
   });
 }
-/* Confere se a aba lida para o mês aberto (alvo, ex.: "DEZ/26") é mesmo desse mês.
-   Devolve null quando a aba vale, ou o motivo de ter ficado de fora.
-   - O topo da aba diz o mês: vale se algum mês escrito ali for o alvo.
-   - O topo não diz o mês: a aba ligada por link no cadastro (gid) vale, porque alguém a
-     escolheu. A aba procurada pelo NOME pode ser outra (o Google devolve a primeira aba
-     quando o nome não existe), então nela vale o primeiro mês escrito nas obras.
-     Antes essa busca nas obras valia para todas as abas, e uma obra que veio de
-     novembro com "NOV/26" numa célula bastava para tirar do mapa a aba de dezembro. */
-function mapaConferirMesAba(data, alvo, porNome) {
+/* Confere se a aba lida para o mês aberto (alvo, ex.: "DEZ/26") é desse mês. Usa três
+   sinais, para uma célula sozinha não tirar a aba do mapa:
+   1. o link: a aba cadastrada à mão (gid) foi escolhida por alguém. A achada pelo NOME
+      pode ser outra, porque o Google devolve a primeira aba quando o nome não existe;
+   2. as datas: o mês em que cai a maioria das datas das obras (mapaMesPelasDatas);
+   3. o título: os meses escritos no topo da aba.
+   Devolve null quando a aba vale sem ressalva, ou { status:'fora'|'aviso', motivo, ... }.
+   - Título ou datas confirmam o mês aberto: vale, mesmo com o outro sinal desatualizado.
+   - Aba achada pelo nome, com sinal de outro mês: fica de fora.
+   - Aba cadastrada à mão só fica de fora com prova forte: é a mesma aba cadastrada em
+     outro mês e um sinal aponta para ele, ou título e datas apontam juntos para outro
+     mês. Com um sinal só, ela entra e o mapa avisa. */
+function mapaConferirMesAba(data, alvo, porNome, mesmaAbaDe) {
   if (!data || !data.length) return null;
   const topo = data._mesesTopo || [];
-  if (topo.length) {
-    if (topo.some(m => m.rotulo === alvo)) return null;
-    return { achado: topo[0].rotulo, onde: 'topo', texto: topo[0].texto, linha: topo[0].linha, coluna: topo[0].coluna };
-  }
-  const d = data._mesNosDados;
-  if (porNome && d && d.rotulo !== alvo) return { achado: d.rotulo, onde: 'obras', texto: d.texto, linha: d.linha, coluna: d.coluna };
-  return null;
+  const datas = data._mesDatas || null;
+  if (topo.some(m => m.rotulo === alvo) || (datas && datas.rotulo === alvo)) return null;
+  const titulo = topo.length ? topo[0] : null;                       // o título diz outro mês
+  const datasOutro = datas && datas.rotulo ? datas.rotulo : null;    // as datas dizem outro mês
+  // Último recurso, só para aba achada pelo nome: o primeiro mês escrito nas obras
+  const nasObras = (porNome && !titulo && !datasOutro && data._mesNosDados && data._mesNosDados.rotulo !== alvo) ? data._mesNosDados : null;
+  const base = { titulo, datas, nasObras, mesmaAbaDe };
+  const outro = titulo ? titulo.rotulo : (datasOutro || (nasObras && nasObras.rotulo));
+  if (!outro) return mesmaAbaDe ? Object.assign({ status: 'aviso', motivo: 'mesma', achado: mesmaAbaDe }, base) : null;
+  if (porNome) return Object.assign({ status: 'fora', motivo: 'nome', achado: outro }, base);
+  if (mesmaAbaDe && ((titulo && titulo.rotulo === mesmaAbaDe) || datasOutro === mesmaAbaDe))
+    return Object.assign({ status: 'fora', motivo: 'mesma', achado: mesmaAbaDe }, base);
+  if (titulo && datasOutro && titulo.rotulo === datasOutro)
+    return Object.assign({ status: 'fora', motivo: 'dois', achado: datasOutro }, base);
+  return Object.assign({ status: 'aviso', motivo: titulo ? 'titulo' : 'datas', achado: outro }, base);
 }
 // Outro mês cadastrado com a MESMA aba desta UTD (link copiado com a aba de outro mês aberta).
 function mapaMesComMesmaAba(entry, chave) {
@@ -4763,18 +4843,26 @@ function mapaMesComMesmaAba(entry, chave) {
   });
   return outro ? (MESES_PT[outro.mes] || '?') + '/' + String(outro.ano).slice(-2) : null;
 }
-// Texto do título quando alguma aba ficou fora do mês, ou entrou mas precisa ser conferida.
-function mapaTextoAvisoMes(fora, conferir, label) {
+// Texto do título quando alguma aba ficou fora do mês, ou entrou com sinal de outro mês.
+function mapaTextoAvisoMes(fora, avisos, label) {
   const juntar = ns => ns.length === 1 ? ns[0] : ns.slice(0, -1).join(', ') + ' e ' + ns[ns.length - 1];
   if (fora && fora.length) {
     const iguais = fora.every(f => f.achado === fora[0].achado);
-    const diz = iguais
-      ? (fora.length === 1 ? 'a aba diz ' : 'as abas dizem ') + fora[0].achado
-      : fora.map(f => f.utd + ' diz ' + f.achado).join(', ');
-    return '⚠️ ' + juntar(fora.map(f => f.utd)) + ' fora de ' + label + ': ' + diz + '. Clique para ver o que o mapa leu.';
+    const parece = iguais
+      ? (fora.length === 1 ? 'a aba parece ser de ' : 'as abas parecem ser de ') + fora[0].achado
+      : fora.map(f => f.utd + ' parece ser de ' + f.achado).join(', ');
+    return '⚠️ ' + juntar(fora.map(f => f.utd)) + ' fora de ' + label + ': ' + parece + '. Clique para ver o que o mapa leu.';
   }
-  if (conferir && conferir.length) {
-    return '⚠️ ' + conferir.map(c => c.utd + ': a aba de ' + label + ' é a mesma de ' + c.mesmaAbaDe).join('; ') + '. Clique para conferir.';
+  if (avisos && avisos.length) {
+    const varias = avisos.length > 1;
+    const iguais = avisos.every(a => a.motivo === avisos[0].motivo && a.achado === avisos[0].achado);
+    const porque = (a, pl) => a.motivo === 'mesma' ? (pl ? 'são as mesmas abas de ' : 'é a mesma aba de ') + a.achado
+      : a.motivo === 'titulo' ? (pl ? 'o título das abas diz ' : 'o título da aba diz ') + a.achado
+      : 'as datas das obras são de ' + a.achado;
+    const frase = iguais
+      ? juntar(avisos.map(a => a.utd)) + (varias ? ' entraram em ' : ' entrou em ') + label + ', mas ' + porque(avisos[0], varias)
+      : avisos.map(a => a.utd + ' entrou em ' + label + ', mas ' + porque(a, false)).join('; ');
+    return '⚠️ ' + frase + '. Clique para conferir.';
   }
   return '';
 }
@@ -4867,8 +4955,9 @@ function mapaCarregarMes(ano, mes) {
       ].filter(Boolean);
       if (!dataJac.length && !dataIrc.length && !dataSer.length) throw new Error('Nenhum dado reconhecido nas planilhas — verifique o compartilhamento (deve ser "Qualquer pessoa com o link")');
       clearTimeout(_mesFlagTimeout); // sucesso — cancela o timeout de segurança
-      // Confere o mês de cada aba (ver mapaConferirMesAba). Aba de outro mês fica de
-      // fora, para o mapa nunca mostrar mês errado, e o aviso diz o que o mapa leu e onde.
+      // Confere o mês de cada aba pelo link, pelas datas das obras e pelo título (ver
+      // mapaConferirMesAba). Só sai do mapa a aba com prova de ser de outro mês; com um
+      // sinal só, ela entra e o aviso diz o que conferir.
       const _abasLidas = [
         { chave: 'JACOBINA', nome: 'Jacobina', data: dataJac, url: urlJac,
           porNome: !_temGid(entry.gidJacobina) && !!entry.sheetJacobina,
@@ -4882,11 +4971,11 @@ function mapaCarregarMes(ano, mes) {
       const _fora = [], _conferir = [];
       _abasLidas.forEach(a => {
         if (!a.url || !a.data.length) return;
-        const motivo = mapaConferirMesAba(a.data, label, a.porNome);
-        const mesmaAbaDe = mapaMesComMesmaAba(entry, a.chave);
-        if (motivo) _fora.push(Object.assign(motivo, { chave: a.chave, utd: a.nome, aba: a.aba, mesmaAbaDe }));
-        // Entrou porque o topo não diz o mês, mas é a mesma aba de outro mês: entra e avisa.
-        else if (mesmaAbaDe && !(a.data._mesesTopo || []).length) _conferir.push({ chave: a.chave, utd: a.nome, aba: a.aba, mesmaAbaDe });
+        const r = mapaConferirMesAba(a.data, label, a.porNome, mapaMesComMesmaAba(entry, a.chave));
+        if (!r) return;
+        Object.assign(r, { chave: a.chave, utd: a.nome, aba: a.aba });
+        // "fora" sai do mapa; "aviso" entra, e o aviso diz o que conferir
+        (r.status === 'fora' ? _fora : _conferir).push(r);
       });
       if (_fora.some(f => f.chave === 'JACOBINA')) dataJac = [];
       if (_fora.some(f => f.chave === 'IRECE'))    dataIrc = [];
@@ -5840,7 +5929,7 @@ mapaData = bancoDB.map(obj => {
       if (coords) { _latFromLink = coords.lat; _lonFromLink = coords.lon; _linkRaw = String(_anyLink); }
     }
   }
-  return { pep:obj['PEP OBRA']||'', titulo:obj['TÍTULO']||obj['TITULO']||'', status:obj['STATUS DA OBRA']||obj['OBS STATUS']||'', mun:obj['MUNICIPIO']||obj['MUNICÍPIO']||'', utd:obj['_UTD']||'', lat, lon, cava:obj['CAVA REALIZADA']||'', postR:obj['POSTES  REALIZADO']||obj['POSTES REALIZADO']||'', postI:obj['POSTES  À IMPLANTA']||obj['POSTES À IMPLANTA']||'', enc:obj['ENCARREGADO']||'', pes:mapaPesDeObra(obj), mes:mesFromObra(obj)||'', temCoord:lat!==null&&lon!==null, latLink:_latFromLink, lonLink:_lonFromLink, linkUrl:_linkRaw,
+  return { pep:obj['PEP OBRA']||'', titulo:obj['TÍTULO']||obj['TITULO']||'', status:obj['STATUS DA OBRA']||obj['OBS STATUS']||'', mun:obj['MUNICIPIO']||obj['MUNICÍPIO']||'', utd:obj['_UTD']||'', lat, lon, cava:obj['CAVA REALIZADA']||'', postR:obj['POSTES  REALIZADO']||obj['POSTES REALIZADO']||'', postI:obj['POSTES  À IMPLANTA']||obj['POSTES À IMPLANTA']||'', enc:obj['ENCARREGADO']||'', equipe:mapaCodEquipeDaObra(obj), pes:mapaPesDeObra(obj), mes:mesFromObra(obj)||'', temCoord:lat!==null&&lon!==null, latLink:_latFromLink, lonLink:_lonFromLink, linkUrl:_linkRaw,
     latRaw:String(_latVal==null?'':_latVal), lonRaw:String(_lonVal==null?'':_lonVal) };
 });
 const comCoord = mapaData.filter(d=>d.temCoord).length;
@@ -5868,7 +5957,7 @@ if (mt) {
       return { pep:obj['PEP OBRA']||'', titulo:obj['TÍTULO']||obj['TITULO']||'', status:obj['STATUS DA OBRA']||obj['OBS STATUS']||'',
         mun:obj['MUNICIPIO']||obj['MUNICÍPIO']||'', utd:obj['_UTD']||'', lat:lat2, lon:lon2,
         cava:obj['CAVA REALIZADA']||'', postR:obj['POSTES  REALIZADO']||obj['POSTES REALIZADO']||'',
-        postI:obj['POSTES  À IMPLANTA']||obj['POSTES À IMPLANTA']||'', enc:obj['ENCARREGADO']||'',
+        postI:obj['POSTES  À IMPLANTA']||obj['POSTES À IMPLANTA']||'', enc:obj['ENCARREGADO']||'', equipe:mapaCodEquipeDaObra(obj),
         pes:mapaPesDeObra(obj), mes:mesFromObra(obj)||'', temCoord:lat2!==null&&lon2!==null, latLink:null, lonLink:null, linkUrl:null,
         latRaw:String(latVal==null?'':latVal), lonRaw:String(lonVal==null?'':lonVal) };
     });
@@ -6142,22 +6231,41 @@ window.mapaMostrarSemCoord = function() {
   const conferir = mapaMesAtivo ? (window._mapaAbasConferir || []) : [];
   const mesAb = mapaMesAtivo ? (MESES_PT[mapaMesAtivo.mes] || '?') + '/' + String(mapaMesAtivo.ano).slice(-2) : '';
   const trocarLink = 'em <b>Meses das Planilhas</b>, remova ' + mesAb + ' e cadastre de novo, copiando o link com a aba de ' + mesAb + ' aberta';
-  const cabAba = a => `<div style="font-weight:800;color:#7b341e;">${esc(a.utd)} <span style="font-weight:600;color:#a0714f;">(${esc(a.aba)})</span></div>`;
-  const itemFora = f => {
-    const leu = f.onde === 'topo'
-      ? 'O topo da aba diz <b>“' + esc(f.texto) + '”</b>, e o mapa só usa a aba quando o topo diz ' + mesAb + '.'
-      : 'O topo da aba não diz o mês, e a primeira obra com mês escrito diz <b>“' + esc(f.texto) + '”</b> (linha ' + f.linha + ').';
-    const fazer = f.mesmaAbaDe
-      ? 'É a mesma aba cadastrada em ' + f.mesmaAbaDe + ', então o link de ' + mesAb + ' foi copiado com a aba de ' + f.mesmaAbaDe + ' aberta: ' + trocarLink + '.'
-      : 'Se esta é a aba de ' + mesAb + ', ' + (f.onde === 'topo' ? 'troque ' + f.achado + ' por ' + mesAb + ' nesse texto' : 'escreva ' + mesAb + ' numa linha acima do cabeçalho')
-        + ' e recarregue o mapa. Se não é, o link cadastrado é de outra aba: ' + trocarLink + '.';
-    return `<div style="padding:10px 0;border-top:1px solid #fde6c4;line-height:1.55;">${cabAba(f)}<div style="max-width:80ch;">${leu} ${fazer}</div></div>`;
+  const nomeColuna = c => esc(String(c || '').toLowerCase().replace(/^./, x => x.toUpperCase()));
+  // Uma aba conferida: os três sinais que o mapa olhou e o que fazer
+  const itemAba = a => {
+    const foi = a.status === 'fora'
+      ? '<span style="font-weight:800;color:#c53030;">ficou de fora</span>'
+      : '<span style="font-weight:800;color:#b7791f;">entrou no mapa</span>';
+    const d = a.datas;
+    const sinais = [
+      '<b>Link:</b> ' + (a.motivo === 'nome' ? 'achada pelo nome da aba, sem link cadastrado' : 'cadastrado em Meses das Planilhas')
+        + (a.mesmaAbaDe ? ', e é a mesma aba cadastrada em ' + a.mesmaAbaDe : '') + '.',
+      '<b>Datas:</b> ' + (!d ? 'a aba não tem datas de obra que o mapa reconheça.'
+        : d.rotulo ? d.n + ' de ' + d.total + ' obras com ' + nomeColuna(d.coluna) + ' em ' + d.rotulo + '.'
+        : 'não decidem: ' + d.n + ' de ' + d.total + ' obras com ' + nomeColuna(d.coluna) + ' em ' + d.maioria + ', que é a maior parte.'),
+      '<b>Título:</b> ' + (a.titulo ? 'diz “' + esc(a.titulo.texto) + '”.' : 'não diz o mês.')
+    ];
+    if (a.nasObras) sinais.push('<b>Obras:</b> a primeira com mês escrito diz “' + esc(a.nasObras.texto) + '” (linha ' + a.nasObras.linha + ').');
+    const fazer = {
+      mesma: a.status === 'fora'
+        ? 'O link de ' + mesAb + ' foi copiado com a aba de ' + a.achado + ' aberta: ' + trocarLink + '.'
+        : 'Nada nela diz o mês. Confira se o link de ' + mesAb + ' é o da aba certa; se não for, ' + trocarLink + '.',
+      dois: 'Título e datas apontam para ' + a.achado + ': a aba ainda é a de ' + a.achado + ', ou uma cópia dela que não foi atualizada. Atualize a aba de ' + mesAb
+        + '; se ela já está atualizada, o link cadastrado é de outra aba: ' + trocarLink + '.',
+      nome: 'Cadastre o link da aba de ' + mesAb + ' em <b>Meses das Planilhas</b>.',
+      titulo: 'Se esta é a aba de ' + mesAb + ', troque ' + a.achado + ' por ' + mesAb + ' no título e o aviso some. Se não é, ' + trocarLink + '.',
+      datas: 'Confira se o link de ' + mesAb + ' é mesmo o da aba de ' + mesAb + '. Se não for, ' + trocarLink + '.'
+    }[a.motivo] || '';
+    return `<div style="padding:10px 0;border-top:1px solid #fde6c4;line-height:1.55;">
+      <div style="font-weight:800;color:#7b341e;">${esc(a.utd)} <span style="font-weight:600;color:#a0714f;">(${esc(a.aba)})</span> · ${foi}</div>
+      <div style="max-width:80ch;">${sinais.map(x => '<div>' + x + '</div>').join('')}<div style="margin-top:4px;">${fazer}</div></div></div>`;
   };
-  const itemConferir = c => `<div style="padding:10px 0;border-top:1px solid #fde6c4;line-height:1.55;">${cabAba(c)}<div style="max-width:80ch;">Entrou no mapa, mas é a mesma aba cadastrada em ${c.mesmaAbaDe}, e o topo dela não diz o mês. Se o link de ${mesAb} estiver errado, ${trocarLink}.</div></div>`;
   const nAbas = fora.length + conferir.length;
   const blocoAbas = nAbas ? `<div style="padding:14px 22px 8px;font-size:0.8rem;color:#4a3426;font-weight:500;">
-      <div style="font-size:0.85rem;font-weight:800;color:#7b341e;margin-bottom:6px;">📄 ${fora.length ? (fora.length === 1 ? 'Aba que ficou fora de ' : 'Abas que ficaram fora de ') + mesAb : 'Aba para conferir em ' + mesAb}</div>
-      ${fora.map(itemFora).join('')}${conferir.map(itemConferir).join('')}
+      <div style="font-size:0.85rem;font-weight:800;color:#7b341e;">📄 ${nAbas === 1 ? 'Aba para conferir em ' : 'Abas para conferir em '}${mesAb}</div>
+      <div style="color:#8a6a55;margin:2px 0 6px;max-width:80ch;">O mapa confere três sinais: o link cadastrado, as datas das obras e o título da aba. Um sinal sozinho não tira a aba do mapa.</div>
+      ${fora.map(itemAba).join('')}${conferir.map(itemAba).join('')}
     </div>` : '';
   ov.innerHTML = `<div style="background:#fff;border-radius:16px;max-width:1000px;width:100%;max-height:86vh;display:flex;flex-direction:column;overflow:hidden;font-family:'Barlow',sans-serif;">
     <div style="padding:16px 22px;background:linear-gradient(135deg,#c05621,#dd6b20);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:10px;">
@@ -6366,6 +6474,8 @@ mapaObrasListaFiltrados = filtered;
 if (typeof mapaObrasListaAtiva !== 'undefined' && mapaObrasListaAtiva) mapaRenderObrasList(filtered);
 const sub = document.getElementById('mapa-obras-sub');
 if (sub) sub.textContent = filtered.length + ' obra' + (filtered.length !== 1 ? 's' : '') + ' filtrada' + (filtered.length !== 1 ? 's' : '');
+// Alojamentos: redesenha quando as obras mudam (ver o bloco "ALOJAMENTOS")
+if (typeof window.mapaAlojAtualizar === 'function') { try { window.mapaAlojAtualizar(); } catch (e) { console.warn('[alojamentos]', e); } }
 }/* Data do dia no formato do <input type="date">. Usa a data LOCAL: com
    toISOString() o horário de Brasília viraria o dia seguinte depois das 21h. */
 function mapaProgHojeISO() {
@@ -7895,6 +8005,696 @@ setTimeout(presenceInit, 1500);
     </div>
   </div>
 </div>
+<script id="mapa-alojamentos">
+/* ═══ ALOJAMENTOS ═══════════════════════════════════════════════════════════
+   Onde as turmas ficam alojadas, no mapa, e a melhor obra para cada uma.
+   - Cadastro: turno_data, chave "alojamentos", compartilhado entre todos. Cada
+     alojamento tem nome, local (lat/lon) e as turmas que ficam nele, pelo nome do
+     encarregado no Cadastro de Equipes (turno_data, chave "cadastro_equipes").
+   - Obra de uma turma: a que tem o código dela na coluna CÓDIGO EQUIPE da planilha;
+     sem código, vale o nome do encarregado.
+   - Melhor obra: a obra em aberto da turma mais perto do alojamento. Em aberto é
+     tudo que não está energizado, cancelado, retirado ou paralisado.
+   - Distância por estrada pelo OSRM, guardada neste navegador; quando o serviço
+     não responde, em linha reta.
+   - "Fica melhor para outro alojamento": obra de uma turma que está pelo menos
+     30 km mais perto de outro alojamento com turmas, e a no máximo 60% da distância. */
+(function () {
+  'use strict';
+  if (window.__mapaAlojamentos) return;
+  window.__mapaAlojamentos = true;
+
+  const CHAVE = 'alojamentos';
+  const LS_LISTA = 'mariua_alojamentos_v1';
+  const LS_ESTRADAS = 'mariua_aloj_estradas_v1';
+  const RAIO_ESTRADA_KM = 180;   // só pede rota por estrada até esta distância em linha reta
+  const MAX_DESTINOS = 50;       // destinos por consulta ao OSRM
+  const MAX_POR_ALOJAMENTO = 150; // obras mais perto que recebem rota por estrada
+  const TROCA_KM = 30, TROCA_FRACAO = 0.6;
+  const FATOR_ESTRADA = 1.3;     // linha reta × 1,3 ≈ estrada; só para ordenar quando falta a rota
+  const A = window.MAPA_ALOJ = {
+    lista: [], equipes: [], cadastroOk: false, carregado: false, carregando: null,
+    estradas: {}, semEstrada: false, falhouEm: 0, buscando: false, ultimaConsulta: 0, rolarPara: null,
+    mostrar: true, aberto: null, marcando: false, form: null, erro: '', salvando: false,
+    camada: null, linhas: null, marcadores: {}, calc: null, ultimosDados: null, foco: null
+  };
+
+  // ---------- utilidades ----------
+  const sem = s => String(s == null ? '' : s).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  const cod = v => (String(v == null ? '' : v).match(/\d{3,}/) || [''])[0];
+  const PARADAS = new Set(['DA', 'DE', 'DO', 'DAS', 'DOS', 'E']);
+  const nomes = n => sem(String(n || '').split(' - ')[0]).replace(/[^A-Z ]/g, ' ').split(/\s+/).filter(t => t && !PARADAS.has(t));
+  // "CLEBSON NETO" (cadastro) é "Clebson Reis Neto - 27567" (planilha): mesmo primeiro nome e todos os outros presentes
+  function mesmoNome(turma, enc) {
+    const t = nomes(turma), o = nomes(enc);
+    return !!(t.length && o.length && t[0] === o[0] && t.every(x => o.indexOf(x) >= 0));
+  }
+  // O código da planilha manda; código repetido no cadastro (duas turmas com 2541) desempata pelo nome
+  function obraDaTurma(o, t, repetidos) {
+    const co = cod(o.equipe), ct = cod(t.cod);
+    if (co && ct) return co === ct && (!repetidos[ct] || mesmoNome(t.nome, o.enc));
+    return mesmoNome(t.nome, o.enc);
+  }
+  const aberta = o => !/ENERGIZ|CANCEL|RETIRAD|PARALIS|CONCLU/.test(sem(o.status));
+  // Variáveis do mapa (script principal), lidas sem quebrar se ainda não existirem
+  const dados = () => { try { return Array.isArray(mapaData) ? mapaData : []; } catch (e) { return []; } };
+  const oMapa = () => { try { return mapaMap || null; } catch (e) { return null; } };
+  const camadaObras = () => { try { return mapaLayerGroup || null; } catch (e) { return null; } };
+  function obrasAbertas() {
+    return dados().filter(o => o && o.temCoord && isFinite(o.lat) && isFinite(o.lon) && aberta(o));
+  }
+  const temLocal = a => !!a && isFinite(a.lat) && isFinite(a.lon) && a.lat !== null && a.lon !== null;
+  const kmFmt = km => (km >= 100 ? String(Math.round(km)) : String(Math.round(km * 10) / 10).replace('.', ',')) + ' km';
+  const minFmt = m => m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') : m + ' min';
+  const coordFmt = (la, lo) => (+la).toFixed(5) + ', ' + (+lo).toFixed(5);
+  const quem = () => { const u = window.MARIUA_USER || {}; return u.nome || u.email || ''; };
+  // Escapa também aspas: o texto vai para dentro de atributos (value="...", data-pep="...")
+  const escH = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  function mesAberto() {
+    try { return mapaMesAtivo ? (MESES_PT[mapaMesAtivo.mes] + '/' + String(mapaMesAtivo.ano).slice(-2)) : ''; } catch (e) { return ''; }
+  }
+  // Link do Google Maps, coordenadas "-10.46, -40.19" ou "-10,46 -40,19"
+  function lerLocal(txt) {
+    const t = String(txt || '').trim();
+    if (!t) return null;
+    const doLink = (typeof mapaExtrairCoordsDoLink === 'function') ? mapaExtrairCoordsDoLink(t) : null;
+    if (doLink) return doLink;
+    if (/^https?:/i.test(t)) return null;
+    const nums = t.replace(/(\d),(\d)/g, '$1.$2').match(/-?\d+(?:\.\d+)?/g) || [];
+    if (nums.length !== 2) return null;
+    const la = parseFloat(nums[0]), lo = parseFloat(nums[1]);
+    return (Math.abs(la) <= 90 && Math.abs(lo) <= 180 && (la || lo)) ? { lat: la, lon: lo } : null;
+  }
+  const noBrasil = p => p && p.lat >= -34 && p.lat <= 6 && p.lon >= -74 && p.lon <= -28;
+  function distKm(la1, lo1, la2, lo2) {
+    if (typeof mapaRaioDistKm === 'function') return mapaRaioDistKm(la1, lo1, la2, lo2);
+    const R = 6371, r = Math.PI / 180, dLa = (la2 - la1) * r, dLo = (lo2 - lo1) * r;
+    const x = Math.sin(dLa / 2) ** 2 + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(dLo / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(x));
+  }
+
+  // ---------- banco ----------
+  async function lerChave(chave) {
+    try {
+      const r = await fetch(SUPA_URL + '/rest/v1/turno_data?select=value&key=eq.' + chave + '&limit=1',
+        { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      return (Array.isArray(j) && j.length) ? j[0].value : null;   // null = ainda não existe
+    } catch (e) {
+      console.warn('[alojamentos] não leu ' + chave + ': ' + e.message);
+      return undefined;                                            // undefined = falhou
+    }
+  }
+  // Relê antes de gravar e aplica só a mudança, para não apagar o que outra pessoa salvou
+  async function gravar(mudar) {
+    const atual = await lerChave(CHAVE);
+    if (atual === undefined) throw new Error('sem conexão com o banco');
+    const base = (atual && Array.isArray(atual.lista)) ? atual.lista : [];
+    const lista = mudar(JSON.parse(JSON.stringify(base)));
+    const agora = new Date().toISOString();
+    const valor = { formato: 1, lista, atualizado: agora, por: quem() };
+    let r = await fetch(SUPA_URL + '/rest/v1/turno_data?key=eq.' + CHAVE, {
+      method: 'PATCH', headers: Object.assign({}, SUPA_HEADERS, { Prefer: 'return=representation' }),
+      body: JSON.stringify({ value: valor, updated_at: agora })
+    });
+    let linhas = null;
+    try { linhas = await r.clone().json(); } catch (e) {}
+    if (!r.ok || !Array.isArray(linhas) || !linhas.length) {
+      r = await fetch(SUPA_URL + '/rest/v1/turno_data', {
+        method: 'POST', headers: Object.assign({}, SUPA_HEADERS, { Prefer: 'return=minimal' }),
+        body: JSON.stringify({ key: CHAVE, value: valor, updated_at: agora })
+      });
+    }
+    if (!r.ok) throw new Error('o banco não aceitou (HTTP ' + r.status + ')');
+    A.lista = lista;
+    guardarLista();
+    desenhar(true);
+  }
+  function guardarLista() { try { localStorage.setItem(LS_LISTA, JSON.stringify({ lista: A.lista, em: Date.now() })); } catch (e) {} }
+  function guardarEstradas() {
+    try {
+      const limite = Date.now() - 60 * 864e5;
+      const ent = Object.entries(A.estradas).filter(([, v]) => v && v.t > limite).sort((a, b) => b[1].t - a[1].t).slice(0, 4000);
+      A.estradas = Object.fromEntries(ent);
+      localStorage.setItem(LS_ESTRADAS, JSON.stringify(A.estradas));
+    } catch (e) {}
+  }
+  function equipesDoCadastro(cad) {
+    const eqs = (cad && Array.isArray(cad.equipes)) ? cad.equipes : [];
+    const vistas = {};
+    return eqs.filter(q => q && String(q.encarregado || '').trim()).map(q => ({
+      nome: String(q.encarregado).trim().toUpperCase(),
+      cod: String(q.cod_equipe || '').trim(),
+      colab: q.qtd_colab === 0 ? 0 : (q.qtd_colab || ''),
+      alojada: /^S/i.test(String(q.alojados || '')),
+      tipo: String(q.tipo || '').trim()
+    })).filter(t => (vistas[t.nome] ? false : (vistas[t.nome] = true)));
+  }
+  function carregar() {
+    if (A.carregando) return A.carregando;
+    A.carregando = (async () => {
+      try { const c = JSON.parse(localStorage.getItem(LS_LISTA) || 'null'); if (c && Array.isArray(c.lista)) A.lista = c.lista; } catch (e) {}
+      try { A.estradas = JSON.parse(localStorage.getItem(LS_ESTRADAS) || '{}') || {}; } catch (e) { A.estradas = {}; }
+      if (A.lista.length) desenhar(true);
+      const [aloj, cad] = await Promise.all([lerChave(CHAVE), lerChave('cadastro_equipes')]);
+      if (aloj === null) A.lista = [];
+      else if (aloj && Array.isArray(aloj.lista)) A.lista = aloj.lista;
+      if (aloj !== undefined) guardarLista();
+      A.cadastroOk = cad !== undefined && !!(cad && Array.isArray(cad.equipes));
+      A.equipes = equipesDoCadastro(cad);
+      A.carregado = true;
+      desenhar(true);
+      renderPainel();
+    })();
+    return A.carregando;
+  }
+
+  // ---------- distâncias ----------
+  const chaveDist = (a, o) => (+a.lat).toFixed(5) + ',' + (+a.lon).toFixed(5) + '|' + (+o.lat).toFixed(5) + ',' + (+o.lon).toFixed(5);
+  function distancia(a, o) {
+    const reta = distKm(a.lat, a.lon, o.lat, o.lon);
+    const e = A.estradas[chaveDist(a, o)];
+    return e ? { km: e.km, min: e.min, estrada: true, reta, custo: e.km }
+             : { km: reta, min: null, estrada: false, reta, custo: reta * FATOR_ESTRADA };
+  }
+  const textoDist = d => d.estrada ? kmFmt(d.km) + ' · ' + minFmt(d.min) : kmFmt(d.km) + ' em linha reta';
+  const espera = ms => new Promise(r => setTimeout(r, ms));
+  // Rota por estrada do alojamento até as obras em aberto (uma consulta por lote ao OSRM)
+  async function buscarEstradas(a) {
+    if (!temLocal(a)) return false;
+    if (A.semEstrada && Date.now() - A.falhouEm < 120000) return false;   // tenta de novo depois de 2 min
+    A.semEstrada = false;
+    const pend = obrasAbertas().filter(o => !A.estradas[chaveDist(a, o)])
+      .map(o => ({ o, km: distKm(a.lat, a.lon, o.lat, o.lon) }))
+      .filter(x => x.km <= RAIO_ESTRADA_KM).sort((x, y) => x.km - y.km).slice(0, MAX_POR_ALOJAMENTO);
+    let mudou = false;
+    for (let i = 0; i < pend.length; i += MAX_DESTINOS) {
+      const lote = pend.slice(i, i + MAX_DESTINOS);
+      const falta = 1100 - (Date.now() - A.ultimaConsulta);   // o servidor público pede 1 consulta por segundo
+      if (falta > 0) await espera(falta);
+      A.ultimaConsulta = Date.now();
+      const pontos = [(+a.lon).toFixed(6) + ',' + (+a.lat).toFixed(6)]
+        .concat(lote.map(x => (+x.o.lon).toFixed(6) + ',' + (+x.o.lat).toFixed(6))).join(';');
+      try {
+        const ctrl = new AbortController();
+        const to = setTimeout(() => ctrl.abort(), 15000);
+        let r;
+        try { r = await fetch('https://router.project-osrm.org/table/v1/driving/' + pontos + '?sources=0&annotations=duration,distance', { signal: ctrl.signal }); }
+        finally { clearTimeout(to); }
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const j = await r.json();
+        if (j.code !== 'Ok') throw new Error(j.message || j.code || 'resposta inválida');
+        const dist = (j.distances || [])[0] || [], dur = (j.durations || [])[0] || [];
+        lote.forEach((x, k) => {
+          const m = dist[k + 1], s = dur[k + 1];
+          if (m != null && s != null) { A.estradas[chaveDist(a, x.o)] = { km: Math.round(m / 100) / 10, min: Math.max(1, Math.round(s / 60)), t: Date.now() }; mudou = true; }
+        });
+      } catch (e) {
+        console.warn('[alojamentos] rota por estrada indisponível, usando linha reta: ' + e.message);
+        A.semEstrada = true;
+        A.falhouEm = Date.now();
+        break;
+      }
+    }
+    if (mudou) guardarEstradas();
+    return mudou;
+  }
+  async function buscarTodas() {
+    if (A.buscando) return;
+    A.buscando = true;
+    renderStatus();
+    let mudou = false;
+    try {
+      for (const a of A.lista.filter(temLocal)) {
+        if (await buscarEstradas(a)) mudou = true;
+        if (A.semEstrada) break;
+      }
+    } finally { A.buscando = false; }
+    if (mudou) { desenhar(true); renderPainel(); } else renderStatus();
+  }
+
+  // ---------- sugestões ----------
+  function calcular() {
+    const obras = obrasAbertas();
+    const conta = {};
+    A.equipes.forEach(t => { const c = cod(t.cod); if (c) conta[c] = (conta[c] || 0) + 1; });
+    const repetidos = {};
+    Object.keys(conta).forEach(c => { if (conta[c] > 1) repetidos[c] = true; });
+    const porNome = {};
+    A.equipes.forEach(t => { porNome[t.nome] = t; });
+    const res = A.lista.filter(temLocal).map(a => {
+      const turmas = (a.turmas || []).map(n => porNome[n] || { nome: n, cod: '', colab: '', alojada: true, foraDoCadastro: true });
+      const lista = obras.map(o => Object.assign({ o }, distancia(a, o))).sort((x, y) => x.custo - y.custo);
+      const porTurma = turmas.map(t => { const dela = lista.filter(x => obraDaTurma(x.o, t, repetidos)); return { t, dela, melhor: dela[0] || null }; });
+      return { a, turmas, porTurma, perto: lista.slice(0, 6) };
+    });
+    const comTurmas = res.filter(r => r.turmas.length);
+    const trocas = [];
+    res.forEach(r => r.porTurma.forEach(pt => pt.dela.forEach(x => {
+      let melhor = null;
+      comTurmas.forEach(r2 => {
+        if (r2 === r) return;
+        const d2 = distancia(r2.a, x.o);
+        const estrada = x.estrada && d2.estrada;         // compara na mesma régua
+        const dA = estrada ? x.km : x.reta, dB = estrada ? d2.km : d2.reta;
+        if (dA - dB >= TROCA_KM && dB <= TROCA_FRACAO * dA && (!melhor || dB < melhor.dB)) melhor = { r2, dA, dB, estrada };
+      });
+      if (melhor) trocas.push({ o: x.o, t: pt.t, de: r.a, para: melhor.r2.a, turmasPara: melhor.r2.turmas, dA: melhor.dA, dB: melhor.dB, estrada: melhor.estrada });
+    })));
+    trocas.sort((p, q) => (q.dA - q.dB) - (p.dA - p.dB));
+    const alojadas = new Set();
+    A.lista.forEach(a => (a.turmas || []).forEach(n => alojadas.add(n)));
+    return { res, trocas, nObras: obras.length, semAlojamento: A.equipes.filter(t => t.alojada && !alojadas.has(t.nome)) };
+  }
+
+  // ---------- mapa ----------
+  function iconeCasa() {
+    const casa = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="#fff" d="M12 3.2 2.5 11.4h2.9V20.8h5.2v-5.6h2.8v5.6h5.2v-9.4h2.9z"/></svg>';
+    return L.divIcon({
+      className: '',
+      html: '<div style="width:30px;height:30px;border-radius:9px;background:#1a365d;border:2.5px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.5);display:flex;align-items:center;justify-content:center;cursor:pointer;">' + casa + '</div>',
+      iconSize: [30, 30], iconAnchor: [15, 15], popupAnchor: [0, -14], tooltipAnchor: [0, -14]
+    });
+  }
+  function desenhar(forcar) {
+    const mapa = oMapa();
+    if (!window.L || !mapa) return;
+    if (!A.camada) {
+      A.camada = L.layerGroup().addTo(mapa);
+      A.linhas = L.layerGroup().addTo(mapa);
+      mapa.on('click', cliqueNoMapa);
+    }
+    if (!forcar && A.ultimosDados === dados()) return;
+    A.ultimosDados = dados();
+    const aberto = A.aberto;
+    A.camada.clearLayers(); A.linhas.clearLayers(); A.marcadores = {};
+    A.aberto = null;
+    const leg = document.getElementById('mapa-legenda-aloj');
+    if (leg) leg.style.display = (A.mostrar && A.lista.some(temLocal)) ? 'flex' : 'none';
+    A.calc = calcular();
+    if (!A.mostrar) return;
+    A.calc.res.forEach(r => {
+      const m = L.marker([r.a.lat, r.a.lon], { icon: iconeCasa(), zIndexOffset: 1000, title: 'Alojamento ' + r.a.nome, alt: 'Alojamento ' + r.a.nome }).addTo(A.camada);
+      m.bindTooltip('<div style="font-family:\'Barlow\',sans-serif;"><b style="color:#1a365d;">🏠 ' + escH(r.a.nome) + '</b><br><span style="font-size:0.7rem;color:#718096;font-weight:700;">'
+        + r.turmas.length + (r.turmas.length === 1 ? ' turma' : ' turmas') + '</span></div>', { direction: 'top', className: 'mapa-hover-tip' });
+      m.bindPopup(() => popupHtml(r.a.id), { maxWidth: 340, minWidth: 270 });
+      m.on('popupopen', () => {
+        A.aberto = r.a.id;
+        desenharLinhas(r.a.id);
+        buscarEstradas(r.a).then(mudou => {
+          if (!mudou) return;
+          A.calc = calcular();
+          if (A.aberto === r.a.id && m.isPopupOpen()) { m.setPopupContent(popupHtml(r.a.id)); desenharLinhas(r.a.id); }
+          renderPainel();
+        });
+      });
+      m.on('popupclose', () => { if (A.aberto === r.a.id) { A.aberto = null; A.linhas.clearLayers(); } });
+      A.marcadores[r.a.id] = m;
+    });
+    if (aberto && A.marcadores[aberto]) A.marcadores[aberto].openPopup();
+  }
+  // Linha tracejada do alojamento até a melhor obra de cada turma
+  function desenharLinhas(id) {
+    if (!A.linhas) return;
+    A.linhas.clearLayers();
+    const r = ((A.calc && A.calc.res) || []).find(x => x.a.id === id);
+    if (!r) return;
+    r.porTurma.forEach(pt => {
+      if (!pt.melhor) return;
+      L.polyline([[r.a.lat, r.a.lon], [pt.melhor.o.lat, pt.melhor.o.lon]],
+        { color: '#1a365d', weight: 2.5, opacity: 0.85, dashArray: '6 6', interactive: false }).addTo(A.linhas);
+    });
+  }
+  const linkObra = x => '<a href="#" data-aloj-acao="obra" data-pep="' + escH(x.o.pep) + '" style="color:#2b6cb0;font-weight:800;text-decoration:none;">' + escH(x.o.titulo || x.o.pep) + '</a>';
+  function popupHtml(id) {
+    const r = ((A.calc && A.calc.res) || []).find(x => x.a.id === id);
+    if (!r) return '<div style="font-family:\'Barlow\',sans-serif;">Alojamento não encontrado.</div>';
+    const mes = mesAberto();
+    const turmas = r.porTurma.map(pt => {
+      const x = pt.melhor;
+      return '<div style="padding:7px 0;border-top:1px solid #edf0f2;">'
+        + '<div style="font-weight:800;color:#1a365d;font-size:0.76rem;">👷 ' + escH(pt.t.nome)
+        + (pt.t.cod ? ' <span style="color:#a0aec0;font-weight:700;">' + escH(pt.t.cod) + '</span>' : '') + '</div>'
+        + (x ? '<div style="font-size:0.72rem;color:#2d3748;margin-top:2px;line-height:1.4;">Melhor obra: ' + linkObra(x) + (x.o.mun ? ' · ' + escH(x.o.mun) : '')
+            + '<br><span style="font-weight:700;color:#4a5568;">' + textoDist(x) + '</span>'
+            + (pt.dela.length > 1 ? '<span style="color:#a0aec0;font-weight:700;"> · mais ' + (pt.dela.length - 1) + ' obra(s) da turma</span>' : '') + '</div>'
+           : '<div style="font-size:0.72rem;color:#a0aec0;font-weight:700;margin-top:2px;">Nenhuma obra em aberto da turma' + (mes ? ' em ' + mes : '') + '.</div>')
+        + '</div>';
+    }).join('');
+    const vazio = !r.turmas.length ? '<div style="font-size:0.74rem;color:#718096;font-weight:600;padding:6px 0;border-top:1px solid #edf0f2;">Nenhuma turma neste alojamento ainda.</div>' : '';
+    const btn = 'flex:1;padding:6px 0;border-radius:7px;font-family:\'Barlow\',sans-serif;font-size:0.68rem;font-weight:800;cursor:pointer;border:none;';
+    return '<div style="font-family:\'Barlow\',sans-serif;min-width:250px;">'
+      + '<div style="font-size:0.62rem;font-weight:800;color:#2c5282;letter-spacing:1.5px;">ALOJAMENTO</div>'
+      + '<div style="font-size:0.95rem;font-weight:800;color:#1a365d;margin-bottom:6px;">🏠 ' + escH(r.a.nome) + '</div>'
+      + turmas + vazio
+      + '<div style="display:flex;gap:6px;margin-top:8px;">'
+      + '<button data-aloj-acao="painel" data-id="' + escH(r.a.id) + '" style="' + btn + 'background:#1a365d;color:#fff;">Ver detalhes</button>'
+      + '<button data-aloj-acao="editar" data-id="' + escH(r.a.id) + '" style="' + btn + 'background:#ebf4ff;color:#2b6cb0;">Editar</button>'
+      + '<a href="https://www.google.com/maps?q=' + r.a.lat + ',' + r.a.lon + '" target="_blank" rel="noopener" style="' + btn + 'background:#f0f4f8;color:#4a5568;text-align:center;text-decoration:none;">Google Maps</a>'
+      + '</div></div>';
+  }
+  // Vai até a obra e abre o popup dela (o pino pode estar dentro de um agrupamento)
+  function verObra(pep) {
+    const o = dados().find(d => d.pep === pep && d.temCoord);
+    const mapaMap = oMapa(), mapaLayerGroup = camadaObras();
+    if (!o || !mapaMap) return;
+    fecharPainel();
+    let alvo = null;
+    if (mapaLayerGroup && mapaLayerGroup.eachLayer) {
+      mapaLayerGroup.eachLayer(l => {
+        if (alvo || !l.getLatLng || !l.getPopup || !l.getPopup()) return;
+        const p = l.getLatLng();
+        if (Math.abs(p.lat - o.lat) < 1e-7 && Math.abs(p.lng - o.lon) < 1e-7) alvo = l;
+      });
+    }
+    if (alvo && mapaLayerGroup.zoomToShowLayer) mapaLayerGroup.zoomToShowLayer(alvo, () => alvo.openPopup());
+    else if (alvo) { mapaMap.setView([o.lat, o.lon], Math.max(mapaMap.getZoom(), 13)); alvo.openPopup(); }
+    else {
+      mapaMap.setView([o.lat, o.lon], Math.max(mapaMap.getZoom(), 13));
+      L.popup().setLatLng([o.lat, o.lon]).setContent('<div style="font-family:\'Barlow\',sans-serif;"><b>' + escH(o.titulo || o.pep) + '</b><br><span style="font-size:0.72rem;color:#718096;">'
+        + escH(o.pep) + (o.mun ? ' · ' + escH(o.mun) : '') + '<br>Fora dos filtros de agora.</span></div>').openOn(mapaMap);
+    }
+    const mc = document.getElementById('mapa-container');
+    if (mc && mc.scrollIntoView) mc.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function verAlojamento(id) {
+    const a = A.lista.find(x => x.id === id), mapaMap = oMapa();
+    if (!temLocal(a) || !mapaMap) return;
+    fecharPainel();
+    mapaMap.setView([a.lat, a.lon], Math.max(mapaMap.getZoom(), 11));
+    if (A.marcadores[id]) A.marcadores[id].openPopup();
+    const mc = document.getElementById('mapa-container');
+    if (mc && mc.scrollIntoView) mc.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  // ---------- marcar o local clicando no mapa ----------
+  function faixa(mostrar) {
+    const mc = document.getElementById('mapa-container');
+    let f = document.getElementById('mapa-aloj-faixa');
+    if (!mostrar) { if (f) f.remove(); if (mc) mc.style.cursor = ''; return; }
+    if (!mc) return;
+    if (!f) {
+      f = document.createElement('div');
+      f.id = 'mapa-aloj-faixa';
+      f.setAttribute('role', 'status');
+      f.style.cssText = 'position:absolute;bottom:16px;left:50%;transform:translateX(-50%);z-index:460;background:#1a365d;color:#fff;padding:9px 10px 9px 14px;border-radius:10px;font-family:\'Barlow\',sans-serif;font-size:0.8rem;font-weight:800;box-shadow:0 4px 16px rgba(0,0,0,0.35);display:flex;gap:12px;align-items:center;white-space:nowrap;';
+      (mc.parentElement || document.body).appendChild(f);
+    }
+    f.innerHTML = '📍 Clique no mapa onde fica o alojamento <button data-aloj-acao="cancelar-marcar" style="padding:5px 10px;border-radius:7px;border:none;background:rgba(255,255,255,0.18);color:#fff;font-family:\'Barlow\',sans-serif;font-weight:800;font-size:0.72rem;cursor:pointer;">Cancelar</button>';
+    mc.style.cursor = 'crosshair';
+  }
+  function marcarNoMapa() {
+    lerForm();
+    if (!oMapa()) { A.erro = 'O mapa ainda não carregou.'; renderPainel(true); return; }
+    A.marcando = true;
+    fecharPainel(true);
+    faixa(true);
+    const mc = document.getElementById('mapa-container');
+    if (mc && mc.scrollIntoView) mc.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  function pararDeMarcar(reabrir) {
+    A.marcando = false;
+    faixa(false);
+    if (reabrir) abrirPainel(A.foco, true);
+  }
+  function cliqueNoMapa(e) {
+    if (!A.marcando || !e || !e.latlng) return;
+    if (A.form) A.form.local = e.latlng.lat.toFixed(6) + ', ' + e.latlng.lng.toFixed(6);
+    const inp = document.getElementById('aloj-local');
+    if (inp && A.form) inp.value = A.form.local;
+    pararDeMarcar(true);
+  }
+
+  // ---------- painel ----------
+  function painel() {
+    let ov = document.getElementById('mapa-aloj-overlay');
+    if (ov) return ov;
+    ov = document.createElement('div');
+    ov.id = 'mapa-aloj-overlay';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:4000;display:none;align-items:flex-start;justify-content:center;padding:28px 12px;overflow:auto;';
+    ov.addEventListener('click', e => { if (e.target === ov) fecharPainel(); });
+    ov.addEventListener('change', e => {
+      if (e.target && e.target.id === 'aloj-mostrar') { A.mostrar = !!e.target.checked; desenhar(true); }
+    });
+    ov.addEventListener('input', e => { if (e.target && e.target.id === 'aloj-local') mostrarLeituraLocal(); });
+    document.body.appendChild(ov);
+    return ov;
+  }
+  const painelAberto = () => { const ov = document.getElementById('mapa-aloj-overlay'); return !!(ov && ov.style.display !== 'none'); };
+  function abrirPainel(id, manterForm) {
+    const ov = painel();
+    ov.style.display = 'flex';
+    if (id) { A.foco = id; A.rolarPara = id; }
+    renderPainel(true);
+    carregar().then(() => { renderPainel(); buscarTodas(); });
+  }
+  function fecharPainel(manterForm) {
+    if (!manterForm) { lerForm(); }
+    const ov = document.getElementById('mapa-aloj-overlay');
+    if (ov) ov.style.display = 'none';
+  }
+  function lerForm() {
+    if (!A.form) return;
+    const v = id => { const el = document.getElementById(id); return el ? el.value : null; };
+    const nome = v('aloj-nome'), local = v('aloj-local');
+    if (nome !== null) A.form.nome = nome;
+    if (local !== null) A.form.local = local;
+    const marcadas = document.querySelectorAll('#mapa-aloj-overlay input.aloj-turma');
+    if (marcadas.length) A.form.turmas = Array.from(marcadas).filter(c => c.checked).map(c => c.value);
+  }
+  function mostrarLeituraLocal() {
+    const el = document.getElementById('aloj-local-ok'), inp = document.getElementById('aloj-local');
+    if (!el || !inp) return;
+    const t = inp.value.trim();
+    const p = lerLocal(t);
+    if (!t) { el.innerHTML = ''; return; }
+    if (!p) { el.innerHTML = '<span style="color:#c53030;">Não reconheci esse local. Cole o link do Google Maps (o link curto maps.app.goo.gl não traz a coordenada) ou digite “-10.4612, -40.1934”.</span>'; return; }
+    el.innerHTML = noBrasil(p)
+      ? '<span style="color:#276749;">✔ ' + coordFmt(p.lat, p.lon) + '</span>'
+      : '<span style="color:#b7791f;">' + coordFmt(p.lat, p.lon) + ' fica fora do Brasil. Confira a ordem: latitude primeiro, depois longitude.</span>';
+  }
+  function novo() { lerForm(); A.form = { id: null, nome: '', local: '', turmas: [] }; A.erro = ''; renderPainel(true); focar('aloj-nome'); }
+  function editar(id) {
+    const a = A.lista.find(x => x.id === id);
+    if (!a) return;
+    A.form = { id: a.id, nome: a.nome || '', local: temLocal(a) ? coordFmt(a.lat, a.lon) : '', turmas: (a.turmas || []).slice() };
+    A.erro = '';
+    A.foco = id;
+    if (!painelAberto()) abrirPainel(id, true); else renderPainel(true);
+    focar('aloj-nome');
+  }
+  const focar = id => setTimeout(() => { const el = document.getElementById(id); if (el) el.focus(); }, 30);
+  async function salvarForm() {
+    lerForm();
+    const f = A.form;
+    if (!f || A.salvando) return;
+    const nome = String(f.nome || '').trim();
+    const local = lerLocal(f.local);
+    if (!nome) { A.erro = 'Dê um nome ao alojamento.'; renderPainel(true); focar('aloj-nome'); return; }
+    if (!local) { A.erro = 'Informe o local: cole o link do Google Maps, digite as coordenadas ou use “Marcar no mapa”.'; renderPainel(true); focar('aloj-local'); return; }
+    const turmas = (f.turmas || []).slice();
+    const id = f.id || ('a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    A.salvando = true; A.erro = ''; renderPainel(true);
+    try {
+      await gravar(lista => {
+        // a turma que vem para este alojamento sai dos outros
+        lista.forEach(a => { if (a.id !== id) a.turmas = (a.turmas || []).filter(n => turmas.indexOf(n) < 0); });
+        const dados = { id, nome, lat: +local.lat.toFixed(6), lon: +local.lon.toFixed(6), turmas, atualizado: new Date().toISOString(), por: quem() };
+        const i = lista.findIndex(a => a.id === id);
+        if (i >= 0) lista[i] = Object.assign({}, lista[i], dados); else lista.push(dados);
+        return lista;
+      });
+      A.form = null;
+      A.foco = id;
+      A.rolarPara = id;
+    } catch (e) {
+      A.erro = 'Não salvou: ' + e.message + '. Tente de novo.';
+    }
+    A.salvando = false;
+    renderPainel(true);
+    buscarTodas();
+  }
+  async function remover(id) {
+    const a = A.lista.find(x => x.id === id);
+    if (!a) return;
+    if (!confirm('Remover o alojamento “' + a.nome + '”?\n\nAs turmas dele ficam sem alojamento no mapa.')) return;
+    try { await gravar(lista => lista.filter(x => x.id !== id)); if (A.form && A.form.id === id) A.form = null; }
+    catch (e) { A.erro = 'Não removeu: ' + e.message + '. Tente de novo.'; }
+    renderPainel(true);
+  }
+  function renderStatus() {
+    const el = document.getElementById('aloj-status');
+    if (!el) return;
+    const temRota = Object.keys(A.estradas).length > 0;
+    el.textContent = A.buscando ? 'Calculando as distâncias por estrada…'
+      : A.semEstrada ? 'Distâncias em linha reta: o serviço de rotas não respondeu.'
+      : temRota ? 'Distâncias por estrada.' : '';
+  }
+  function htmlForm() {
+    const f = A.form;
+    const lbl = 'display:block;font-size:0.68rem;font-weight:800;color:#4a5568;letter-spacing:0.5px;margin:12px 0 5px;';
+    const inp = 'width:100%;box-sizing:border-box;padding:9px 12px;border:1.5px solid #bee3f8;border-radius:9px;font-family:\'Barlow\',sans-serif;font-size:0.85rem;font-weight:600;color:#1a365d;background:#fff;';
+    const dono = {};
+    A.lista.forEach(a => (a.turmas || []).forEach(n => { if (a.id !== f.id) dono[n] = a.nome; }));
+    const conhecidas = new Set(A.equipes.map(t => t.nome));
+    const lista = A.equipes.slice().sort((x, y) => (y.alojada - x.alojada) || x.nome.localeCompare(y.nome, 'pt-BR'))
+      .concat((f.turmas || []).filter(n => !conhecidas.has(n)).map(n => ({ nome: n, cod: '', colab: '', alojada: true, foraDoCadastro: true })));
+    const caixas = lista.length ? lista.map(t => {
+      const marc = (f.turmas || []).indexOf(t.nome) >= 0;
+      const extra = [t.cod, t.colab !== '' ? t.colab + ' colab.' : '', t.alojada ? '' : 'não alojada', t.foraDoCadastro ? 'fora do cadastro' : '', dono[t.nome] ? 'hoje em ' + dono[t.nome] : '']
+        .filter(Boolean).join(' · ');
+      return '<label style="display:flex;gap:8px;align-items:flex-start;padding:5px 2px;font-size:0.78rem;font-weight:700;color:#2d3748;break-inside:avoid;cursor:pointer;">'
+        + '<input type="checkbox" class="aloj-turma" value="' + escH(t.nome) + '"' + (marc ? ' checked' : '') + ' style="margin-top:2px;">'
+        + '<span>' + escH(t.nome) + (extra ? '<br><span style="font-size:0.66rem;color:#a0aec0;font-weight:700;">' + escH(extra) + '</span>' : '') + '</span></label>';
+    }).join('') : '<div style="font-size:0.76rem;color:#a0aec0;font-weight:700;padding:6px;">Nenhuma equipe no Cadastro de Equipes.</div>';
+    const avisoCad = A.carregado && !A.cadastroOk
+      ? '<div style="font-size:0.72rem;color:#b7791f;font-weight:700;margin-top:6px;">Não consegui ler o Cadastro de Equipes agora; aparecem só as turmas que já estavam neste alojamento.</div>' : '';
+    const btn = 'padding:9px 18px;border-radius:9px;font-family:\'Barlow\',sans-serif;font-size:0.82rem;font-weight:800;cursor:pointer;border:none;';
+    return '<div style="margin:14px 22px 0;padding:14px 16px 16px;border:2px solid #bee3f8;background:#f5faff;border-radius:12px;">'
+      + '<div style="font-size:0.85rem;font-weight:800;color:#1a365d;">' + (f.id ? 'Editar alojamento' : 'Novo alojamento') + '</div>'
+      + '<label for="aloj-nome" style="' + lbl + '">Nome</label>'
+      + '<input id="aloj-nome" type="text" autocomplete="off" placeholder="Ex.: Casa de Senhor do Bonfim" value="' + escH(f.nome) + '" style="' + inp + '">'
+      + '<label for="aloj-local" style="' + lbl + '">Local</label>'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap;">'
+      + '<input id="aloj-local" type="text" autocomplete="off" placeholder="Link do Google Maps ou -10.4612, -40.1934" value="' + escH(f.local) + '" style="' + inp + 'flex:1;min-width:220px;width:auto;">'
+      + '<button data-aloj-acao="marcar" style="' + btn + 'background:#1a365d;color:#fff;white-space:nowrap;">📍 Marcar no mapa</button></div>'
+      + '<div id="aloj-local-ok" style="font-size:0.72rem;font-weight:700;margin-top:5px;min-height:1em;"></div>'
+      + '<div style="' + lbl + '">Turmas que ficam aqui</div>'
+      + '<div style="max-height:240px;overflow:auto;border:1.5px solid #e2e8f0;border-radius:9px;padding:6px 10px;background:#fff;column-width:220px;column-gap:16px;">' + caixas + '</div>'
+      + avisoCad
+      + '<div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap;">'
+      + '<button data-aloj-acao="salvar" style="' + btn + 'background:linear-gradient(135deg,#1a365d,#2c5282);color:#fff;"' + (A.salvando ? ' disabled' : '') + '>' + (A.salvando ? 'Salvando…' : 'Salvar alojamento') + '</button>'
+      + '<button data-aloj-acao="cancelar" style="' + btn + 'background:#edf2f7;color:#4a5568;">Cancelar</button></div></div>';
+  }
+  function htmlCartao(r) {
+    const a = r.a, mes = mesAberto();
+    const cel = 'padding:8px 10px;border-top:1px solid #edf0f2;vertical-align:top;';
+    const th = 'padding:7px 10px;text-align:left;font-size:0.64rem;letter-spacing:0.8px;color:#a0aec0;font-weight:800;';
+    const linhasTurma = r.porTurma.map(pt => {
+      const x = pt.melhor, outras = pt.dela.slice(1, 3);
+      return '<tr>'
+        + '<td style="' + cel + 'white-space:nowrap;"><b style="color:#1a365d;">' + escH(pt.t.nome) + '</b>'
+        + (pt.t.cod || pt.t.colab !== '' ? '<br><span style="font-size:0.66rem;color:#a0aec0;font-weight:700;">' + escH([pt.t.cod, pt.t.colab !== '' ? pt.t.colab + ' colab.' : ''].filter(Boolean).join(' · ')) + '</span>' : '') + '</td>'
+        + (x ? '<td style="' + cel + '">' + linkObra(x) + '<br><span style="font-size:0.66rem;color:#a0aec0;font-weight:700;">' + escH(x.o.pep) + (x.o.mun ? ' · ' + escH(x.o.mun) : '') + '</span></td>'
+             + '<td style="' + cel + 'white-space:nowrap;font-weight:700;color:#2d3748;">' + textoDist(x) + '</td>'
+             + '<td style="' + cel + 'font-size:0.72rem;color:#718096;">' + (outras.length ? outras.map(y => linkObra(y) + ' <span style="color:#a0aec0;">(' + textoDist(y) + ')</span>').join('<br>')
+                 + (pt.dela.length > 3 ? '<br><span style="color:#a0aec0;">e mais ' + (pt.dela.length - 3) + '</span>' : '') : '—') + '</td>'
+           : '<td colspan="3" style="' + cel + 'color:#a0aec0;font-weight:700;">Nenhuma obra em aberto da turma' + (mes ? ' em ' + mes : '') + ' (pelo CÓDIGO EQUIPE ou pelo nome na planilha).</td>')
+        + '</tr>';
+    }).join('');
+    const tabela = r.turmas.length
+      ? '<div style="overflow-x:auto;margin-top:10px;"><table style="width:100%;border-collapse:collapse;font-size:0.78rem;">'
+        + '<thead><tr><th style="' + th + '">TURMA</th><th style="' + th + '">MELHOR OBRA AGORA</th><th style="' + th + '">DISTÂNCIA</th><th style="' + th + '">PRÓXIMAS DA TURMA</th></tr></thead>'
+        + '<tbody>' + linhasTurma + '</tbody></table></div>'
+      : '<div style="font-size:0.76rem;color:#718096;font-weight:600;margin-top:10px;">Nenhuma turma neste alojamento. Use “Editar” para escolher as turmas.</div>';
+    const perto = r.perto.length
+      ? '<div style="margin-top:10px;font-size:0.72rem;color:#4a5568;line-height:1.6;"><b style="color:#2c5282;">Obras em aberto mais perto daqui:</b> '
+        + r.perto.slice(0, 5).map(x => linkObra(x) + ' <span style="color:#a0aec0;">(' + textoDist(x) + (x.o.enc ? ', planilha: ' + escH(String(x.o.enc).split(' - ')[0]) : '') + ')</span>').join(' · ') + '</div>'
+      : '';
+    const mini = 'padding:5px 11px;border-radius:7px;font-family:\'Barlow\',sans-serif;font-size:0.7rem;font-weight:800;cursor:pointer;border:none;';
+    return '<div id="aloj-cartao-' + escH(a.id) + '" style="border:1.5px solid ' + (A.foco === a.id ? '#90cdf4' : '#e2e8f0') + ';border-radius:12px;padding:12px 14px;margin-top:14px;">'
+      + '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start;">'
+      + '<div><div style="font-weight:800;color:#1a365d;font-size:0.95rem;">🏠 ' + escH(a.nome) + '</div>'
+      + '<div style="font-size:0.7rem;color:#718096;font-weight:600;">' + r.turmas.length + (r.turmas.length === 1 ? ' turma' : ' turmas') + ' · '
+      + '<a href="https://www.google.com/maps?q=' + a.lat + ',' + a.lon + '" target="_blank" rel="noopener" style="color:#2b6cb0;">' + coordFmt(a.lat, a.lon) + '</a></div></div>'
+      + '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+      + '<button data-aloj-acao="ver" data-id="' + escH(a.id) + '" style="' + mini + 'background:#1a365d;color:#fff;">Ver no mapa</button>'
+      + '<button data-aloj-acao="editar" data-id="' + escH(a.id) + '" style="' + mini + 'background:#ebf4ff;color:#2b6cb0;">Editar</button>'
+      + '<button data-aloj-acao="remover" data-id="' + escH(a.id) + '" style="' + mini + 'background:#fff5f5;color:#c53030;">Remover</button></div></div>'
+      + tabela + perto + '</div>';
+  }
+  function htmlTrocas(trocas) {
+    if (!trocas.length) return '';
+    const itens = trocas.slice(0, 12).map(x => {
+      const turmas = x.turmasPara.map(t => escH(t.nome)).join(', ');
+      return '<li style="margin:6px 0;">' + linkObra({ o: x.o }) + (x.o.mun ? ' <span style="color:#a0aec0;">· ' + escH(x.o.mun) + '</span>' : '')
+        + '<br><span style="color:#4a5568;">Está com <b>' + escH(x.t.nome) + '</b>, a ' + kmFmt(x.dA) + ' de ' + escH(x.de.nome)
+        + '. Fica a <b>' + kmFmt(x.dB) + '</b> de ' + escH(x.para.nome) + (turmas ? ' (' + turmas + ')' : '') + (x.estrada ? ', por estrada' : ', em linha reta') + '.</span></li>';
+    }).join('');
+    return '<div style="margin-top:20px;padding:12px 14px;border-radius:12px;background:#fffaf0;border:1.5px solid #fbd38d;">'
+      + '<div style="font-weight:800;color:#7b341e;font-size:0.85rem;">Obras que ficam melhor para outro alojamento</div>'
+      + '<div style="font-size:0.72rem;color:#8a6a55;font-weight:600;margin-top:2px;">Obras de turmas alojadas que ficam pelo menos 30 km mais perto de outro alojamento.</div>'
+      + '<ul style="margin:6px 0 0 18px;padding:0;font-size:0.76rem;line-height:1.45;">' + itens + '</ul>'
+      + (trocas.length > 12 ? '<div style="font-size:0.72rem;color:#8a6a55;margin-top:4px;">E mais ' + (trocas.length - 12) + '.</div>' : '') + '</div>';
+  }
+  function renderPainel(forcar) {
+    const ov = document.getElementById('mapa-aloj-overlay');
+    if (!ov || ov.style.display === 'none') return;
+    if (A.form && !forcar) return;          // não refaz o formulário enquanto a pessoa digita
+    // (os campos já foram lidos pela ação que pediu este redesenho; relê-los aqui apagaria
+    // o que veio de fora do formulário, como o ponto marcado no mapa)
+    const calc = A.calc = calcular();
+    const mes = mesAberto();
+    const nTurmas = calc.res.reduce((s, r) => s + r.turmas.length, 0);
+    const resumo = !A.carregado ? 'Carregando…'
+      : calc.res.length + (calc.res.length === 1 ? ' alojamento · ' : ' alojamentos · ') + nTurmas + (nTurmas === 1 ? ' turma' : ' turmas')
+        + ' · ' + calc.nObras + ' obras em aberto' + (mes ? ' em ' + mes : '');
+    const vazio = A.carregado && !calc.res.length && !A.form
+      ? '<div style="text-align:center;padding:34px 10px;color:#718096;"><div style="font-size:0.95rem;font-weight:800;color:#1a365d;">Nenhum alojamento cadastrado</div>'
+        + '<div style="font-size:0.8rem;font-weight:600;margin-top:4px;">Cadastre onde as turmas ficam para o mapa mostrar a melhor obra de cada uma.</div>'
+        + '<button data-aloj-acao="novo" style="margin-top:14px;padding:9px 18px;border-radius:9px;border:none;background:linear-gradient(135deg,#1a365d,#2c5282);color:#fff;font-family:\'Barlow\',sans-serif;font-weight:800;font-size:0.82rem;cursor:pointer;">＋ Cadastrar o primeiro</button></div>'
+      : '';
+    const semAloj = calc.semAlojamento.length
+      ? '<div style="margin-top:16px;font-size:0.74rem;color:#4a5568;font-weight:600;line-height:1.5;"><b style="color:#2c5282;">Alojadas no Cadastro de Equipes, sem alojamento aqui:</b> '
+        + calc.semAlojamento.map(t => escH(t.nome)).join(', ') + '. Edite um alojamento para incluí-las.</div>' : '';
+    const nota = calc.res.length
+      ? '<div style="margin-top:16px;font-size:0.68rem;color:#a0aec0;font-weight:600;line-height:1.5;">A obra de cada turma vem da coluna CÓDIGO EQUIPE da planilha (ou do nome do encarregado). '
+        + 'Em aberto é tudo que não está energizado, cancelado, retirado ou paralisado. A distância por estrada vem do OSRM e fica guardada neste navegador; sem ela, vale a linha reta.</div>' : '';
+    ov.innerHTML = '<div role="dialog" aria-modal="true" aria-label="Alojamentos" style="background:#fff;border-radius:16px;max-width:920px;width:100%;font-family:\'Barlow\',sans-serif;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,0.3);">'
+      + '<div style="padding:16px 22px;background:linear-gradient(135deg,#1a365d,#2c5282);color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px;">'
+      + '<div><div style="font-size:1rem;font-weight:800;">🏠 Alojamentos</div><div style="font-size:0.74rem;opacity:0.85;margin-top:2px;">' + escH(resumo) + '</div></div>'
+      + '<button data-aloj-acao="fechar" aria-label="Fechar" style="background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);color:#fff;width:34px;height:34px;border-radius:10px;cursor:pointer;font-weight:800;">✕</button></div>'
+      + '<div style="padding:12px 22px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #e2e8f0;">'
+      + (A.form ? '' : '<button data-aloj-acao="novo" style="padding:8px 14px;border-radius:9px;border:none;background:#1a365d;color:#fff;font-family:\'Barlow\',sans-serif;font-weight:800;font-size:0.78rem;cursor:pointer;">＋ Novo alojamento</button>')
+      + '<label style="display:flex;gap:6px;align-items:center;font-size:0.76rem;font-weight:700;color:#4a5568;cursor:pointer;"><input type="checkbox" id="aloj-mostrar"' + (A.mostrar ? ' checked' : '') + '> Mostrar no mapa</label>'
+      + '<span id="aloj-status" style="font-size:0.72rem;color:#a0aec0;font-weight:700;"></span></div>'
+      + (A.form ? htmlForm() : '')
+      + (A.erro ? '<div role="alert" style="margin:12px 22px 0;padding:9px 12px;border-radius:9px;background:#fff5f5;color:#c53030;font-size:0.78rem;font-weight:700;border-left:3px solid #c53030;">' + escH(A.erro) + '</div>' : '')
+      + '<div style="padding:4px 22px 20px;">' + vazio + calc.res.map(htmlCartao).join('') + htmlTrocas(calc.trocas) + semAloj + nota + '</div></div>';
+    renderStatus();
+    if (A.form) mostrarLeituraLocal();
+    if (A.rolarPara && !A.form) {
+      const c = document.getElementById('aloj-cartao-' + A.rolarPara);
+      A.rolarPara = null;
+      if (c && c.scrollIntoView) setTimeout(() => c.scrollIntoView({ block: 'nearest' }), 30);
+    }
+  }
+
+  // ---------- ações ----------
+  document.addEventListener('click', e => {
+    const el = e.target && e.target.closest ? e.target.closest('[data-aloj-acao]') : null;
+    if (!el) return;
+    e.preventDefault();
+    const acao = el.getAttribute('data-aloj-acao'), id = el.getAttribute('data-id'), pep = el.getAttribute('data-pep');
+    if (acao === 'obra') verObra(pep);
+    else if (acao === 'painel') { if (oMapa()) oMapa().closePopup(); abrirPainel(id); }
+    else if (acao === 'editar') { if (oMapa()) oMapa().closePopup(); editar(id); }
+    else if (acao === 'remover') remover(id);
+    else if (acao === 'ver') verAlojamento(id);
+    else if (acao === 'novo') novo();
+    else if (acao === 'marcar') marcarNoMapa();
+    else if (acao === 'cancelar-marcar') pararDeMarcar(true);
+    else if (acao === 'salvar') salvarForm();
+    else if (acao === 'cancelar') { A.form = null; A.erro = ''; renderPainel(true); }
+    else if (acao === 'fechar') fecharPainel();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (A.marcando) pararDeMarcar(true);
+    else if (painelAberto()) fecharPainel();
+  });
+
+  // Chamado depois que o mapa desenha as obras (fim de mapaFiltrar)
+  window.mapaAlojAtualizar = function () {
+    if (!A.carregado) { carregar(); return; }
+    desenhar(false);
+    renderPainel();
+  };
+  window.mapaAlojAbrirPainel = function () { abrirPainel(null); };
+  window.mapaAlojamentos = { calcular, lerLocal, mesmoNome, obraDaTurma, recarregar: () => { A.carregando = null; A.carregado = false; return carregar(); } };
+})();
+</script>
 <script src="config.js?v=5"></script>
 <aside class="sm-side">
   <!-- Menu montado por nav.js — NÃO edite os itens aqui, edite a lista em nav.js -->
