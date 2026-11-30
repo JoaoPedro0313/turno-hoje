@@ -3839,14 +3839,47 @@ data._headerLinha = headerIdx + 1;
 if (_controle) console.log('[mapa] '+(utdLabel||'?')+': '+_controle+' linha(s) de controle da planilha descartada(s).');
 data._ignoradas = _ignoradas;
 if (_ignoradas) console.warn('[mapa] '+(utdLabel||'?')+': '+_ignoradas+' linha(s) com dados ficaram de fora por não ter PEP OBRA (cabeçalho na linha '+(headerIdx+1)+').');
-// Detecta o mês declarado no topo da aba (ex.: "JUN/26"), olhando as linhas-título
-// que ficam ANTES do cabeçalho (PEP OBRA). Usado para validar se a aba bate com o mês.
+// Mês declarado no topo da aba: as linhas-título ANTES do cabeçalho (PEP OBRA) e o
+// próprio cabeçalho. É por ele que o mapa confere se a aba é mesmo do mês aberto
+// (ver mapaConferirMesAba). Antes só valia "JUN/26" com barra: "DEZ.26", "DEZ 26" ou
+// "DEZEMBRO 2026" no topo eram ignorados, e o mapa ia buscar o mês no meio das obras.
 try {
-  const topo = rows.slice(0, headerIdx + 1).map(r => (r||[]).join(' ')).join(' ').toUpperCase();
-  const mm = topo.match(/\b(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\s*\/\s*(\d{4}|\d{2})\b/);
-  data._mesPlanilha = mm ? (mm[1] + '/' + mm[2].slice(-2)) : null;   // aceita "OUT/2026"
-} catch(e) { data._mesPlanilha = null; }
+  data._mesesTopo = mapaMesesNasLinhas(rows, 0, headerIdx + 1, false);
+  data._mesPlanilha = data._mesesTopo.length ? data._mesesTopo[0].rotulo : null;
+  // Primeiro mês escrito nas linhas de obra. Só conta para aba procurada pelo NOME.
+  const _nosDados = mapaMesesNasLinhas(rows, headerIdx + 1, rows.length, true, 1);
+  data._mesNosDados = _nosDados.length ? _nosDados[0] : null;
+} catch(e) { data._mesesTopo = []; data._mesPlanilha = null; data._mesNosDados = null; }
 return data;
+}
+/* Meses escritos num trecho da aba (linhas ini até fim-1), na ordem em que aparecem:
+   [{ rotulo:'NOV/26', linha:2, coluna:'A', texto:'CARTEIRA DE OBRAS NOV/26' }], um por mês.
+   estrito = só JAN/26, JAN.26 e JAN-26, a regra antiga; vale para as linhas de obra,
+   onde "SET 12" pode ser outra coisa. Sem estrito, aceita também JAN 26, JAN/2026,
+   JANEIRO/26, JANEIRO 2026, JANEIRO DE 2026 e jan./26. limite = para no N-ésimo achado. */
+function mapaMesesNasLinhas(rows, ini, fim, estrito, limite) {
+  const re = estrito
+    ? /\b(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\s*[\/.\-]\s*(\d{4}|\d{2})\b/g
+    : /\b(JANEIRO|FEVEREIRO|MARCO|ABRIL|MAIO|JUNHO|JULHO|AGOSTO|SETEMBRO|OUTUBRO|NOVEMBRO|DEZEMBRO|JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\.?\s*(?:DE\s+|[\/.\-]\s*)?(\d{4}|\d{2})\b/g;
+  const coluna = i => { let s = ''; for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; };
+  const achados = [];
+  for (let i = Math.max(0, ini); i < Math.min(fim, rows.length); i++) {
+    const row = rows[i] || [];
+    for (let c = 0; c < row.length; c++) {
+      const cel = String(row[c] == null ? '' : row[c]).replace(/\s+/g, ' ').trim();
+      if (!cel) continue;
+      const t = cel.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(t))) {
+        const rotulo = m[1].slice(0, 3) + '/' + m[2].slice(-2);
+        if (achados.some(a => a.rotulo === rotulo)) continue;
+        achados.push({ rotulo, linha: i + 1, coluna: coluna(c), texto: cel.length > 90 ? cel.slice(0, 90) + '…' : cel });
+        if (limite && achados.length >= limite) return achados;
+      }
+    }
+  }
+  return achados;
 }
 let compDataAtual = null, compAllChanges = [], compActiveFilter = 'todos';
 let compBancoTemp = { 'IRECÊ': null, 'JACOBINA': null };
@@ -4700,9 +4733,57 @@ function mapaSemMarca(lista) {
     delete c._DE_LEITURA_ANTERIOR; return c;
   });
 }
+/* Confere se a aba lida para o mês aberto (alvo, ex.: "DEZ/26") é mesmo desse mês.
+   Devolve null quando a aba vale, ou o motivo de ter ficado de fora.
+   - O topo da aba diz o mês: vale se algum mês escrito ali for o alvo.
+   - O topo não diz o mês: a aba ligada por link no cadastro (gid) vale, porque alguém a
+     escolheu. A aba procurada pelo NOME pode ser outra (o Google devolve a primeira aba
+     quando o nome não existe), então nela vale o primeiro mês escrito nas obras.
+     Antes essa busca nas obras valia para todas as abas, e uma obra que veio de
+     novembro com "NOV/26" numa célula bastava para tirar do mapa a aba de dezembro. */
+function mapaConferirMesAba(data, alvo, porNome) {
+  if (!data || !data.length) return null;
+  const topo = data._mesesTopo || [];
+  if (topo.length) {
+    if (topo.some(m => m.rotulo === alvo)) return null;
+    return { achado: topo[0].rotulo, onde: 'topo', texto: topo[0].texto, linha: topo[0].linha, coluna: topo[0].coluna };
+  }
+  const d = data._mesNosDados;
+  if (porNome && d && d.rotulo !== alvo) return { achado: d.rotulo, onde: 'obras', texto: d.texto, linha: d.linha, coluna: d.coluna };
+  return null;
+}
+// Outro mês cadastrado com a MESMA aba desta UTD (link copiado com a aba de outro mês aberta).
+function mapaMesComMesmaAba(entry, chave) {
+  const tem = g => g !== null && g !== undefined && g !== '';
+  const outro = (GSHEETS_MESES || []).find(e => {
+    if (!e || (e.ano === entry.ano && e.mes === entry.mes)) return false;
+    if (chave === 'JACOBINA') return tem(entry.gidJacobina) && tem(e.gidJacobina) && String(e.gidJacobina) === String(entry.gidJacobina);
+    if (chave === 'IRECE')    return tem(entry.gidIrece)    && tem(e.gidIrece)    && String(e.gidIrece)    === String(entry.gidIrece);
+    return !!entry.urlSerrinha && e.urlSerrinha === entry.urlSerrinha;
+  });
+  return outro ? (MESES_PT[outro.mes] || '?') + '/' + String(outro.ano).slice(-2) : null;
+}
+// Texto do título quando alguma aba ficou fora do mês, ou entrou mas precisa ser conferida.
+function mapaTextoAvisoMes(fora, conferir, label) {
+  const juntar = ns => ns.length === 1 ? ns[0] : ns.slice(0, -1).join(', ') + ' e ' + ns[ns.length - 1];
+  if (fora && fora.length) {
+    const iguais = fora.every(f => f.achado === fora[0].achado);
+    const diz = iguais
+      ? (fora.length === 1 ? 'a aba diz ' : 'as abas dizem ') + fora[0].achado
+      : fora.map(f => f.utd + ' diz ' + f.achado).join(', ');
+    return '⚠️ ' + juntar(fora.map(f => f.utd)) + ' fora de ' + label + ': ' + diz + '. Clique para ver o que o mapa leu.';
+  }
+  if (conferir && conferir.length) {
+    return '⚠️ ' + conferir.map(c => c.utd + ': a aba de ' + label + ' é a mesma de ' + c.mesmaAbaDe).join('; ') + '. Clique para conferir.';
+  }
+  return '';
+}
 function mapaCarregarMes(ano, mes) {
   const entry = GSHEETS_MESES.find(e => e.ano===ano && e.mes===mes);
   if (!entry) return;
+  // O que a leitura anterior achou não vale para esta.
+  window._mapaAbasFora = []; window._mapaAbasConferir = []; window._mapaAvisoMes = '';
+  window._mapaIgnoradas = 0; window._mapaSemPep = []; window._mapaHeaderLinhas = {}; window._mapaAbasVazias = [];
   mapaMesAtivo = { ano, mes };
   // Só a chamada mais recente mexe na tela: se outra começar no meio (clique em
   // outro mês, aba trocada na planilha), esta termina calada.
@@ -4723,7 +4804,7 @@ function mapaCarregarMes(ano, mes) {
   window._mapaMesDoSheets = true; // marca que o mapa está mostrando dados das planilhas
   window._mapaViewingSheets = true; // flag permanente — só reseta se usuário voltar ao banco
   const mt = document.getElementById('mapa-titulo');
-  if (mt) { mt.textContent = '⏳ Carregando '+label+'...'; mt.style.color='#888'; mt.title=''; }
+  if (mt) { mt.textContent = '⏳ Carregando '+label+'...'; mt.style.color='#888'; mt.title=''; mt.onclick = null; mt.style.cursor = ''; }
   if (!_temGid(entry.gidJacobina) && !_temGid(entry.gidIrece) && !entry.sheetJacobina && !entry.sheetIrece && !entry.urlSerrinha) {
     console.warn('[mapa] Entrada do mês sem GIDs/abas:', entry);
     if (mt) { mt.textContent = '⚠️ ' + label + ': nenhuma aba encontrada nas planilhas'; mt.style.color = '#b7791f'; }
@@ -4778,10 +4859,6 @@ function mapaCarregarMes(ano, mes) {
       let dataIrc = compParseCSVText(textIrc, 'IRECÊ') || [];
       let dataSer = textSer ? (compParseCSVText(textSer, 'SERRINHA') || []) : [];
       if (urlSer && !dataSer.length) console.warn('[mapaCarregarMes] Serrinha sem dados reconhecidos em', label);
-      // Quantas linhas com dados cada aba descartou (sem PEP e sem titulo+coordenada)
-      window._mapaIgnoradas = (dataJac._ignoradas||0) + (dataIrc._ignoradas||0) + (dataSer._ignoradas||0);
-      window._mapaSemPep = [].concat(dataJac._semPep||[], dataIrc._semPep||[], dataSer._semPep||[]);
-      window._mapaHeaderLinhas = { Jacobina: dataJac._headerLinha, 'Irecê': dataIrc._headerLinha, Serrinha: dataSer._headerLinha };
       // Aba que nem cabecalho teve: avisa em vez de sumir calada
       window._mapaAbasVazias = [
         (urlJac && !dataJac.length) ? 'Jacobina' : null,
@@ -4790,19 +4867,41 @@ function mapaCarregarMes(ano, mes) {
       ].filter(Boolean);
       if (!dataJac.length && !dataIrc.length && !dataSer.length) throw new Error('Nenhum dado reconhecido nas planilhas — verifique o compartilhamento (deve ser "Qualquer pessoa com o link")');
       clearTimeout(_mesFlagTimeout); // sucesso — cancela o timeout de segurança
-      // Verifica o mês REAL declarado em cada aba (célula do topo, ex.: "JUN/26").
-      // Se a aba ainda estiver em outro mês (ex.: Irecê de Junho com conteúdo de Maio),
-      // não usa as obras dela — assim o mapa nunca mostra mês errado.
-      const mesJac = (dataJac && dataJac._mesPlanilha) || mapaMesDaPlanilha(textJac);
-      const mesIrc = (dataIrc && dataIrc._mesPlanilha) || mapaMesDaPlanilha(textIrc);
-      const avisosMes = [];
-      if ((_temGid(entry.gidJacobina)||entry.sheetJacobina) && mesJac && mesJac !== label) { avisosMes.push('Jacobina ainda em '+mesJac); dataJac = []; }
-      if ((_temGid(entry.gidIrece)   ||entry.sheetIrece)    && mesIrc && mesIrc !== label) { avisosMes.push('Irecê ainda em '+mesIrc);    dataIrc = []; }
-      const mesSer = (dataSer && dataSer._mesPlanilha) || (textSer ? mapaMesDaPlanilha(textSer) : null);
-      if (entry.urlSerrinha && mesSer && mesSer !== label) { avisosMes.push('Serrinha ainda em '+mesSer); dataSer = []; }
-      window._mapaAvisoMes = avisosMes.length
-        ? ('⚠️ '+avisosMes.join(' · ')+' — exibindo só o que é de '+label)
-        : '';
+      // Confere o mês de cada aba (ver mapaConferirMesAba). Aba de outro mês fica de
+      // fora, para o mapa nunca mostrar mês errado, e o aviso diz o que o mapa leu e onde.
+      const _abasLidas = [
+        { chave: 'JACOBINA', nome: 'Jacobina', data: dataJac, url: urlJac,
+          porNome: !_temGid(entry.gidJacobina) && !!entry.sheetJacobina,
+          aba: _temGid(entry.gidJacobina) ? 'gid ' + entry.gidJacobina : 'aba “' + (entry.sheetJacobina || '?') + '”' },
+        { chave: 'IRECE', nome: 'Irecê', data: dataIrc, url: urlIrc,
+          porNome: !_temGid(entry.gidIrece) && !!entry.sheetIrece,
+          aba: _temGid(entry.gidIrece) ? 'gid ' + entry.gidIrece : 'aba “' + (entry.sheetIrece || '?') + '”' },
+        { chave: 'SERRINHA', nome: 'Serrinha', data: dataSer, url: urlSer, porNome: false,
+          aba: 'gid ' + ((urlSer && mapaMMExtrairGid(urlSer) != null) ? mapaMMExtrairGid(urlSer) : '?') }
+      ];
+      const _fora = [], _conferir = [];
+      _abasLidas.forEach(a => {
+        if (!a.url || !a.data.length) return;
+        const motivo = mapaConferirMesAba(a.data, label, a.porNome);
+        const mesmaAbaDe = mapaMesComMesmaAba(entry, a.chave);
+        if (motivo) _fora.push(Object.assign(motivo, { chave: a.chave, utd: a.nome, aba: a.aba, mesmaAbaDe }));
+        // Entrou porque o topo não diz o mês, mas é a mesma aba de outro mês: entra e avisa.
+        else if (mesmaAbaDe && !(a.data._mesesTopo || []).length) _conferir.push({ chave: a.chave, utd: a.nome, aba: a.aba, mesmaAbaDe });
+      });
+      if (_fora.some(f => f.chave === 'JACOBINA')) dataJac = [];
+      if (_fora.some(f => f.chave === 'IRECE'))    dataIrc = [];
+      if (_fora.some(f => f.chave === 'SERRINHA')) dataSer = [];
+      window._mapaAbasFora = _fora;
+      window._mapaAbasConferir = _conferir;
+      window._mapaAvisoMes = mapaTextoAvisoMes(_fora, _conferir, label);
+      // Linhas sem PEP só das abas que ficaram no mapa. Antes a conta vinha antes da
+      // conferência do mês e somava as linhas das abas descartadas, de outro mês.
+      window._mapaIgnoradas = (dataJac._ignoradas||0) + (dataIrc._ignoradas||0) + (dataSer._ignoradas||0);
+      window._mapaSemPep = [].concat(dataJac._semPep||[], dataIrc._semPep||[], dataSer._semPep||[]);
+      window._mapaHeaderLinhas = {};
+      if (dataJac._headerLinha) window._mapaHeaderLinhas.Jacobina = dataJac._headerLinha;
+      if (dataIrc._headerLinha) window._mapaHeaderLinhas['Irecê'] = dataIrc._headerLinha;
+      if (dataSer._headerLinha) window._mapaHeaderLinhas.Serrinha = dataSer._headerLinha;
       // ── MESCLA COM O QUE JÁ FOI VISTO ────────────────────────────────────
       // Obra que já apareceu não sai do mapa por causa de filtro na aba,
       // linha escondida ou leitura parcial. A leitura de agora manda nos
@@ -4845,14 +4944,19 @@ function mapaCarregarMes(ano, mes) {
       // e alimenta o catálogo leve que a programação usa na busca de PEP
       mapaCatalogoAlimentar(dataJac, dataIrc, dataSer, label);
 
-      // Se alguma aba estava em outro mês, mostra o aviso no título (após o render)
+      // Se alguma aba estava em outro mês, mostra o aviso no título (após o render).
+      // Clicar nele abre o painel que diz o que o mapa leu em cada aba.
       if (window._mapaAvisoMes) {
         setTimeout(function(){
           if (_velha()) return;
           const t = document.getElementById('mapa-titulo');
           if (!t) return;
+          const aviso = window._mapaAvisoMes;
           t.style.color = '#b7791f';
-          t.textContent = window._mapaAvisoMes;
+          t.textContent = aviso;
+          t.style.cursor = 'pointer';
+          t.title = 'Ver o que o mapa leu em cada aba';
+          t.onclick = function(){ if (t.textContent === aviso) mapaMostrarSemCoord(); };
         }, 60);
       }
     } catch(e) {
@@ -5925,8 +6029,14 @@ if (_aus2 > 0) {
 }
 const _semC = mapaData.length - withCoord.length;
 const _ign = window._mapaIgnoradas || 0;
-if (_semC > 0 || _ign > 0) {
-  utdBar.innerHTML += `<button onclick="mapaMostrarSemCoord()" style="padding:8px 18px;border-radius:10px;border:2px solid #f6ad55;background:#fffaf0;font-family:'Barlow',sans-serif;font-size:0.8rem;font-weight:800;cursor:pointer;color:#c05621;white-space:nowrap;" title="Ver as obras que a planilha trouxe mas o mapa nao consegue plotar">⚠️ ${_semC} sem coordenada${_ign?' · '+_ign+' linha(s) ignorada(s)':''}</button>`;
+// Abas que a conferência do mês deixou de fora (só vale com um mês aberto)
+const _foraN = mapaMesAtivo ? ((window._mapaAbasFora || []).length + (window._mapaAbasConferir || []).length) : 0;
+if (_semC > 0 || _ign > 0 || _foraN > 0) {
+  const _partes = [];
+  if (_foraN) _partes.push(_foraN + (_foraN === 1 ? ' aba para conferir' : ' abas para conferir'));
+  if (_semC > 0) _partes.push(_semC + ' sem coordenada');
+  if (_ign) _partes.push(_ign + ' linha(s) ignorada(s)');
+  utdBar.innerHTML += `<button onclick="mapaMostrarSemCoord()" style="padding:8px 18px;border-radius:10px;border:2px solid #f6ad55;background:#fffaf0;font-family:'Barlow',sans-serif;font-size:0.8rem;font-weight:800;cursor:pointer;color:#c05621;white-space:nowrap;" title="Ver o que ficou fora do mapa e por quê">⚠️ ${_partes.join(' · ')}</button>`;
 }
 }
 // --- Barra de meses baseada em GSHEETS_MESES (carrega aba da planilha por mês) ---
@@ -6027,11 +6137,33 @@ window.mapaMostrarSemCoord = function() {
   const csv = 'PEP;TITULO;MUNICIPIO;UTD;LATITUDE;LONGITUDE\n' + sem.map(d =>
     [d.pep,d.titulo,d.mun,d.utd,d.latRaw,d.lonRaw].map(x=>String(x||'').replace(/;/g,',')).join(';')).join('\n');
   window._mapaSemCoordCSV = csv;
+  // Abas que a conferência do mês deixou de fora, ou que entraram sendo a mesma aba de outro mês
+  const fora = mapaMesAtivo ? (window._mapaAbasFora || []) : [];
+  const conferir = mapaMesAtivo ? (window._mapaAbasConferir || []) : [];
+  const mesAb = mapaMesAtivo ? (MESES_PT[mapaMesAtivo.mes] || '?') + '/' + String(mapaMesAtivo.ano).slice(-2) : '';
+  const trocarLink = 'em <b>Meses das Planilhas</b>, remova ' + mesAb + ' e cadastre de novo, copiando o link com a aba de ' + mesAb + ' aberta';
+  const cabAba = a => `<div style="font-weight:800;color:#7b341e;">${esc(a.utd)} <span style="font-weight:600;color:#a0714f;">(${esc(a.aba)})</span></div>`;
+  const itemFora = f => {
+    const leu = f.onde === 'topo'
+      ? 'O topo da aba diz <b>“' + esc(f.texto) + '”</b>, e o mapa só usa a aba quando o topo diz ' + mesAb + '.'
+      : 'O topo da aba não diz o mês, e a primeira obra com mês escrito diz <b>“' + esc(f.texto) + '”</b> (linha ' + f.linha + ').';
+    const fazer = f.mesmaAbaDe
+      ? 'É a mesma aba cadastrada em ' + f.mesmaAbaDe + ', então o link de ' + mesAb + ' foi copiado com a aba de ' + f.mesmaAbaDe + ' aberta: ' + trocarLink + '.'
+      : 'Se esta é a aba de ' + mesAb + ', ' + (f.onde === 'topo' ? 'troque ' + f.achado + ' por ' + mesAb + ' nesse texto' : 'escreva ' + mesAb + ' numa linha acima do cabeçalho')
+        + ' e recarregue o mapa. Se não é, o link cadastrado é de outra aba: ' + trocarLink + '.';
+    return `<div style="padding:10px 0;border-top:1px solid #fde6c4;line-height:1.55;">${cabAba(f)}<div style="max-width:80ch;">${leu} ${fazer}</div></div>`;
+  };
+  const itemConferir = c => `<div style="padding:10px 0;border-top:1px solid #fde6c4;line-height:1.55;">${cabAba(c)}<div style="max-width:80ch;">Entrou no mapa, mas é a mesma aba cadastrada em ${c.mesmaAbaDe}, e o topo dela não diz o mês. Se o link de ${mesAb} estiver errado, ${trocarLink}.</div></div>`;
+  const nAbas = fora.length + conferir.length;
+  const blocoAbas = nAbas ? `<div style="padding:14px 22px 8px;font-size:0.8rem;color:#4a3426;font-weight:500;">
+      <div style="font-size:0.85rem;font-weight:800;color:#7b341e;margin-bottom:6px;">📄 ${fora.length ? (fora.length === 1 ? 'Aba que ficou fora de ' : 'Abas que ficaram fora de ') + mesAb : 'Aba para conferir em ' + mesAb}</div>
+      ${fora.map(itemFora).join('')}${conferir.map(itemConferir).join('')}
+    </div>` : '';
   ov.innerHTML = `<div style="background:#fff;border-radius:16px;max-width:1000px;width:100%;max-height:86vh;display:flex;flex-direction:column;overflow:hidden;font-family:'Barlow',sans-serif;">
     <div style="padding:16px 22px;background:linear-gradient(135deg,#c05621,#dd6b20);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:10px;">
       <div>
         <div style="font-size:1rem;font-weight:800;">⚠️ Obras que não entram no mapa</div>
-        <div style="font-size:0.74rem;opacity:0.9;margin-top:2px;">${sem.length} sem coordenada válida${ign?' · '+ign+' linha(s) sem PEP OBRA (listadas abaixo)':''}${vazias.length?' · aba sem dados: '+vazias.join(', '):''}</div>
+        <div style="font-size:0.74rem;opacity:0.9;margin-top:2px;">${nAbas?nAbas+(nAbas===1?' aba para conferir · ':' abas para conferir · '):''}${sem.length} sem coordenada válida${ign?' · '+ign+' linha(s) sem PEP OBRA (listadas abaixo)':''}${vazias.length?' · aba sem dados: '+vazias.join(', '):''}</div>
       </div>
       <button onclick="document.getElementById('mapa-semcoord-overlay').style.display='none'" style="background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);color:#fff;width:34px;height:34px;border-radius:10px;cursor:pointer;font-weight:800;">✕</button>
     </div>
@@ -6040,6 +6172,7 @@ window.mapaMostrarSemCoord = function() {
       <button onclick="navigator.clipboard&&navigator.clipboard.writeText(window._mapaSemCoordCSV)" style="margin-left:8px;padding:4px 12px;background:#c05621;color:#fff;border:none;border-radius:6px;font-family:'Barlow',sans-serif;font-size:0.7rem;font-weight:800;cursor:pointer;">📋 Copiar lista</button>
     </div>
     <div style="overflow:auto;flex:1;">
+      ${blocoAbas}
       ${sem.length ? `<table style="width:100%;border-collapse:collapse;font-size:0.78rem;">
         <thead><tr style="background:#f8fafc;position:sticky;top:0;">
           <th style="padding:9px 10px;text-align:left;font-size:0.66rem;letter-spacing:1px;color:#888;">PEP</th>
