@@ -493,7 +493,8 @@ body.sm-collapsed .sm-side:hover{z-index:1300}
         <button onclick="mapaRotaAbrir()" style="padding:8px 16px;background:linear-gradient(135deg,#c05621,#dd6b20);color:#fff;border:none;border-radius:10px;font-family:'Barlow',sans-serif;font-size:0.75rem;font-weight:800;cursor:pointer;box-shadow:0 4px 14px rgba(192,86,33,0.4);display:flex;align-items:center;gap:6px;transition:all 0.15s;" onmouseover="this.style.opacity='0.9'" onmouseout="this.style.opacity='1'">🛣️ Traçar Rota</button>
         <button id="btn-toggle-satelite" onclick="mapaToggleSatelite()" style="padding:7px 14px;background:rgba(13,115,119,0.85);color:#fff;border:2px solid rgba(255,255,255,0.4);border-radius:10px;font-family:'Barlow',sans-serif;font-size:0.72rem;font-weight:800;cursor:pointer;backdrop-filter:blur(6px);display:flex;align-items:center;gap:6px;transition:all 0.15s;white-space:nowrap;" title="Alternar entre Satélite e Mapa">🗺️ Ver Mapa</button>
         <button onclick="mapaVerificarLocalizacoes()" style="padding:7px 14px;background:rgba(197,48,48,0.85);color:#fff;border:2px solid rgba(255,255,255,0.3);border-radius:10px;font-family:'Barlow',sans-serif;font-size:0.72rem;font-weight:800;cursor:pointer;backdrop-filter:blur(6px);display:flex;align-items:center;gap:6px;transition:all 0.15s;white-space:nowrap;" title="Verificar se localizações estão corretas">🔎 Verificar locais</button>
-      <button id="btn-alojamentos" onclick="mapaAlojAbrirPainel()" style="padding:7px 14px;background:rgba(26,54,93,0.9);color:#fff;border:2px solid rgba(255,255,255,0.35);border-radius:10px;font-family:'Barlow',sans-serif;font-size:0.72rem;font-weight:800;cursor:pointer;backdrop-filter:blur(6px);display:flex;align-items:center;gap:6px;transition:all 0.15s;white-space:nowrap;" title="Onde as turmas estão alojadas e a melhor obra para cada uma">🏠 Alojamentos</button>
+      <button id="btn-alojamentos" onclick="mapaAlojAbrirPainel()" style="padding:7px 14px;background:rgba(26,54,93,0.9);color:#fff;border:2px solid rgba(255,255,255,0.35);border-radius:10px;font-family:'Barlow',sans-serif;font-size:0.72rem;font-weight:800;cursor:pointer;backdrop-filter:blur(6px);display:flex;align-items:center;gap:6px;transition:all 0.15s;white-space:nowrap;" title="Onde os encarregados estão alojados e a melhor obra para cada um">🏠 Alojamentos</button>
+      <button id="btn-gpm" onclick="mapaGpmAbrir()" style="padding:7px 14px;background:rgba(43,108,176,0.9);color:#fff;border:2px solid rgba(255,255,255,0.35);border-radius:10px;font-family:'Barlow',sans-serif;font-size:0.72rem;font-weight:800;cursor:pointer;backdrop-filter:blur(6px);display:flex;align-items:center;gap:6px;transition:all 0.15s;white-space:nowrap;" title="Gerar o arquivo de importação da programação no GPM (imp_prog_obra.csv)">📄 Programação GPM</button>
       </div>
       <div id="mapa-placeholder" style="height:580px;display:none;flex-direction:column;align-items:center;justify-content:center;color:#aaa;font-family:'Barlow',sans-serif;">
         <div style="font-size:4rem;margin-bottom:16px;">&#128506;</div>
@@ -3685,6 +3686,24 @@ function mapaExtrairCoordsDoLink(texto) {
   if ((m = s.match(/(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/))) return ok(m[1], m[2]);
   return null;
 }
+// Data da planilha em ISO (aaaa-mm-dd): "25/12/2026", "25/12/26", "2026-12-25" ou o número de
+// série do Sheets. Usada para o início e o fim previstos de cada obra; '' se não for data.
+function mapaDataISO(v) {
+  const t = String(v == null ? '' : v).trim();
+  if (!t) return '';
+  let m, d = 0, mo = 0, a = 0;
+  if ((m = t.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4}|\d{2})(?!\d)/))) { d = +m[1]; mo = +m[2]; a = +m[3]; }
+  else if ((m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) { a = +m[1]; mo = +m[2]; d = +m[3]; }
+  else if (/^\d{5}([.,]\d+)?$/.test(t)) {
+    const n = parseFloat(t.replace(',', '.'));
+    if (n > 36000 && n < 73000) { const x = new Date(Math.round((n - 25569) * 864e5)); a = x.getUTCFullYear(); mo = x.getUTCMonth() + 1; d = x.getUTCDate(); }
+  }
+  if (a > 0 && a < 100) a += 2000;
+  if (!(mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && a >= 2000 && a <= 2100)) return '';
+  const x = new Date(Date.UTC(a, mo - 1, d));            // 31/02 não existe
+  if (x.getUTCMonth() !== mo - 1 || x.getUTCDate() !== d) return '';
+  return a + '-' + String(mo).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+}
 // Código da equipe que a planilha põe na obra (coluna CÓDIGO EQUIPE). Usado pelos alojamentos.
 function mapaCodEquipeDaObra(obj) {
   if (!obj) return '';
@@ -5929,7 +5948,7 @@ mapaData = bancoDB.map(obj => {
       if (coords) { _latFromLink = coords.lat; _lonFromLink = coords.lon; _linkRaw = String(_anyLink); }
     }
   }
-  return { pep:obj['PEP OBRA']||'', titulo:obj['TÍTULO']||obj['TITULO']||'', status:obj['STATUS DA OBRA']||obj['OBS STATUS']||'', mun:obj['MUNICIPIO']||obj['MUNICÍPIO']||'', utd:obj['_UTD']||'', lat, lon, cava:obj['CAVA REALIZADA']||'', postR:obj['POSTES  REALIZADO']||obj['POSTES REALIZADO']||'', postI:obj['POSTES  À IMPLANTA']||obj['POSTES À IMPLANTA']||'', enc:obj['ENCARREGADO']||'', equipe:mapaCodEquipeDaObra(obj), pes:mapaPesDeObra(obj), mes:mesFromObra(obj)||'', temCoord:lat!==null&&lon!==null, latLink:_latFromLink, lonLink:_lonFromLink, linkUrl:_linkRaw,
+  return { pep:obj['PEP OBRA']||'', titulo:obj['TÍTULO']||obj['TITULO']||'', status:obj['STATUS DA OBRA']||obj['OBS STATUS']||'', mun:obj['MUNICIPIO']||obj['MUNICÍPIO']||'', utd:obj['_UTD']||'', lat, lon, cava:obj['CAVA REALIZADA']||'', postR:obj['POSTES  REALIZADO']||obj['POSTES REALIZADO']||'', postI:obj['POSTES  À IMPLANTA']||obj['POSTES À IMPLANTA']||'', enc:obj['ENCARREGADO']||'', equipe:mapaCodEquipeDaObra(obj), ini:mapaDataISO(obj['INCIO PREVISTO']||obj['INÍCIO PREVISTO']||obj['INICIO PREVISTO']||''), fim:mapaDataISO(obj['FIM PREVISTO']||''), pes:mapaPesDeObra(obj), mes:mesFromObra(obj)||'', temCoord:lat!==null&&lon!==null, latLink:_latFromLink, lonLink:_lonFromLink, linkUrl:_linkRaw,
     latRaw:String(_latVal==null?'':_latVal), lonRaw:String(_lonVal==null?'':_lonVal) };
 });
 const comCoord = mapaData.filter(d=>d.temCoord).length;
@@ -5957,7 +5976,7 @@ if (mt) {
       return { pep:obj['PEP OBRA']||'', titulo:obj['TÍTULO']||obj['TITULO']||'', status:obj['STATUS DA OBRA']||obj['OBS STATUS']||'',
         mun:obj['MUNICIPIO']||obj['MUNICÍPIO']||'', utd:obj['_UTD']||'', lat:lat2, lon:lon2,
         cava:obj['CAVA REALIZADA']||'', postR:obj['POSTES  REALIZADO']||obj['POSTES REALIZADO']||'',
-        postI:obj['POSTES  À IMPLANTA']||obj['POSTES À IMPLANTA']||'', enc:obj['ENCARREGADO']||'', equipe:mapaCodEquipeDaObra(obj),
+        postI:obj['POSTES  À IMPLANTA']||obj['POSTES À IMPLANTA']||'', enc:obj['ENCARREGADO']||'', equipe:mapaCodEquipeDaObra(obj), ini:mapaDataISO(obj['INCIO PREVISTO']||obj['INÍCIO PREVISTO']||obj['INICIO PREVISTO']||''), fim:mapaDataISO(obj['FIM PREVISTO']||''),
         pes:mapaPesDeObra(obj), mes:mesFromObra(obj)||'', temCoord:lat2!==null&&lon2!==null, latLink:null, lonLink:null, linkUrl:null,
         latRaw:String(latVal==null?'':latVal), lonRaw:String(lonVal==null?'':lonVal) };
     });
@@ -8007,18 +8026,22 @@ setTimeout(presenceInit, 1500);
 </div>
 <script id="mapa-alojamentos">
 /* ═══ ALOJAMENTOS ═══════════════════════════════════════════════════════════
-   Onde as turmas ficam alojadas, no mapa, e a melhor obra para cada uma.
-   - Cadastro: turno_data, chave "alojamentos", compartilhado entre todos. Cada
-     alojamento tem nome, local (lat/lon) e as turmas que ficam nele, pelo nome do
-     encarregado no Cadastro de Equipes (turno_data, chave "cadastro_equipes").
-   - Obra de uma turma: a que tem o código dela na coluna CÓDIGO EQUIPE da planilha;
-     sem código, vale o nome do encarregado.
-   - Melhor obra: a obra em aberto da turma mais perto do alojamento. Em aberto é
+   Onde os encarregados ficam alojados, no mapa, e a melhor obra para cada um.
+   - A referência é o ENCARREGADO. Cada alojamento guarda o local (lat/lon), os
+     encarregados que ficam nele e, se quiser, um nome. Fica em turno_data, chave
+     "alojamentos", compartilhado entre todos.
+   - Obra de um encarregado: a que tem o nome dele na coluna ENCARREGADO da planilha.
+     O nome pode vir completo ("Clebson Reis Neto - 27567") ou curto, como no Cadastro
+     de Equipes ("CLEBSON NETO"): vale o mesmo primeiro nome com um nome contido no outro.
+     O CÓDIGO EQUIPE não entra: há código repetido no cadastro e código diferente na planilha.
+   - Melhor obra: a obra em aberto do encarregado mais perto do alojamento. Em aberto é
      tudo que não está energizado, cancelado, retirado ou paralisado.
    - Distância por estrada pelo OSRM, guardada neste navegador; quando o serviço
      não responde, em linha reta.
-   - "Fica melhor para outro alojamento": obra de uma turma que está pelo menos
-     30 km mais perto de outro alojamento com turmas, e a no máximo 60% da distância. */
+   - "Fica melhor para outro alojamento": obra de um encarregado que está pelo menos
+     30 km mais perto de outro alojamento, e a no máximo 60% da distância.
+   - Também cadastra os dias de cada obra e gera o arquivo de programação do GPM
+     (imp_prog_obra.csv), uma linha por obra em cada dia (ver "programação do GPM"). */
 (function () {
   'use strict';
   if (window.__mapaAlojamentos) return;
@@ -8041,19 +8064,26 @@ setTimeout(presenceInit, 1500);
 
   // ---------- utilidades ----------
   const sem = s => String(s == null ? '' : s).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-  const cod = v => (String(v == null ? '' : v).match(/\d{3,}/) || [''])[0];
   const PARADAS = new Set(['DA', 'DE', 'DO', 'DAS', 'DOS', 'E']);
-  const nomes = n => sem(String(n || '').split(' - ')[0]).replace(/[^A-Z ]/g, ' ').split(/\s+/).filter(t => t && !PARADAS.has(t));
-  // "CLEBSON NETO" (cadastro) é "Clebson Reis Neto - 27567" (planilha): mesmo primeiro nome e todos os outros presentes
-  function mesmoNome(turma, enc) {
-    const t = nomes(turma), o = nomes(enc);
-    return !!(t.length && o.length && t[0] === o[0] && t.every(x => o.indexOf(x) >= 0));
+  const nomeLimpo = n => String(n == null ? '' : n).split(' - ')[0].replace(/\s+/g, ' ').trim();
+  const nomes = n => sem(nomeLimpo(n)).replace(/[^A-Z ]/g, ' ').split(/\s+/).filter(t => t && !PARADAS.has(t));
+  // Quanto dois nomes de encarregado batem (0 = não é a mesma pessoa). "CLEBSON NETO" e
+  // "Clebson Reis Neto - 27567" batem: mesmo primeiro nome e um contido no outro. Nome
+  // igual vale mais, para a obra ir para quem bate melhor.
+  function pontos(a, b) {
+    const x = nomes(a), y = nomes(b);
+    if (!x.length || !y.length || x[0] !== y[0]) return 0;
+    const menor = x.length <= y.length ? x : y, maior = menor === x ? y : x;
+    if (!menor.every(t => maior.indexOf(t) >= 0)) return 0;
+    return (x.length === y.length ? 1000 : 0) + menor.length;
   }
-  // O código da planilha manda; código repetido no cadastro (duas turmas com 2541) desempata pelo nome
-  function obraDaTurma(o, t, repetidos) {
-    const co = cod(o.equipe), ct = cod(t.cod);
-    if (co && ct) return co === ct && (!repetidos[ct] || mesmoNome(t.nome, o.enc));
-    return mesmoNome(t.nome, o.enc);
+  const mesmoEncarregado = (a, b) => pontos(a, b) > 0;
+  const encarregadosDe = a => (a && (a.encarregados || a.turmas)) || [];   // "turmas": formato da primeira versão
+  const juntar = ns => ns.length <= 1 ? (ns[0] || '') : ns.slice(0, -1).join(', ') + ' e ' + ns[ns.length - 1];
+  function nomeAloj(a) {
+    if (a && String(a.nome || '').trim()) return String(a.nome).trim();
+    const es = encarregadosDe(a);
+    return es.length ? 'Alojamento de ' + (es.length > 2 ? es[0] + ' e mais ' + (es.length - 1) : juntar(es)) : 'Alojamento sem nome';
   }
   const aberta = o => !/ENERGIZ|CANCEL|RETIRAD|PARALIS|CONCLU/.test(sem(o.status));
   // Variáveis do mapa (script principal), lidas sem quebrar se ainda não existirem
@@ -8106,15 +8136,14 @@ setTimeout(presenceInit, 1500);
       return undefined;                                            // undefined = falhou
     }
   }
-  // Relê antes de gravar e aplica só a mudança, para não apagar o que outra pessoa salvou
-  async function gravar(mudar) {
-    const atual = await lerChave(CHAVE);
+  // Relê a chave antes de gravar e aplica só a mudança, para não apagar o que outra pessoa
+  // salvou nesse meio-tempo. mudar(valorAtual) devolve o valor novo.
+  async function gravarValor(chave, mudar) {
+    const atual = await lerChave(chave);
     if (atual === undefined) throw new Error('sem conexão com o banco');
-    const base = (atual && Array.isArray(atual.lista)) ? atual.lista : [];
-    const lista = mudar(JSON.parse(JSON.stringify(base)));
+    const valor = mudar(atual === null ? null : JSON.parse(JSON.stringify(atual)));
     const agora = new Date().toISOString();
-    const valor = { formato: 1, lista, atualizado: agora, por: quem() };
-    let r = await fetch(SUPA_URL + '/rest/v1/turno_data?key=eq.' + CHAVE, {
+    let r = await fetch(SUPA_URL + '/rest/v1/turno_data?key=eq.' + chave, {
       method: 'PATCH', headers: Object.assign({}, SUPA_HEADERS, { Prefer: 'return=representation' }),
       body: JSON.stringify({ value: valor, updated_at: agora })
     });
@@ -8123,11 +8152,18 @@ setTimeout(presenceInit, 1500);
     if (!r.ok || !Array.isArray(linhas) || !linhas.length) {
       r = await fetch(SUPA_URL + '/rest/v1/turno_data', {
         method: 'POST', headers: Object.assign({}, SUPA_HEADERS, { Prefer: 'return=minimal' }),
-        body: JSON.stringify({ key: CHAVE, value: valor, updated_at: agora })
+        body: JSON.stringify({ key: chave, value: valor, updated_at: agora })
       });
     }
     if (!r.ok) throw new Error('o banco não aceitou (HTTP ' + r.status + ')');
-    A.lista = lista;
+    return valor;
+  }
+  async function gravar(mudar) {
+    const valor = await gravarValor(CHAVE, atual => {
+      const base = (atual && Array.isArray(atual.lista)) ? atual.lista : [];
+      return { formato: 1, lista: mudar(base), atualizado: new Date().toISOString(), por: quem() };
+    });
+    A.lista = valor.lista;
     guardarLista();
     desenhar(true);
   }
@@ -8140,16 +8176,37 @@ setTimeout(presenceInit, 1500);
       localStorage.setItem(LS_ESTRADAS, JSON.stringify(A.estradas));
     } catch (e) {}
   }
+  // Cadastro de Equipes: só para mostrar código e colaboradores ao lado do nome
   function equipesDoCadastro(cad) {
     const eqs = (cad && Array.isArray(cad.equipes)) ? cad.equipes : [];
     const vistas = {};
     return eqs.filter(q => q && String(q.encarregado || '').trim()).map(q => ({
       nome: String(q.encarregado).trim().toUpperCase(),
       cod: String(q.cod_equipe || '').trim(),
+      codigo: String(q.codigo || '').replace(/\s+/g, ' ').trim().toUpperCase(),   // equipe no GPM, ex.: DOUGLAS-JAC
+      matricula: String(q.matricula || '').trim(),
+      utd: String(q.utd || '').trim(),
       colab: q.qtd_colab === 0 ? 0 : (q.qtd_colab || ''),
-      alojada: /^S/i.test(String(q.alojados || '')),
-      tipo: String(q.tipo || '').trim()
+      alojada: /^S/i.test(String(q.alojados || ''))
     })).filter(t => (vistas[t.nome] ? false : (vistas[t.nome] = true)));
+  }
+  function doCadastro(nome) {
+    let melhor = null, mp = 0;
+    A.equipes.forEach(t => { const p = pontos(t.nome, nome); if (p > mp) { mp = p; melhor = t; } });
+    return mp >= 2 ? melhor : null;   // um nome só ("CAIQUE") não basta para dizer que é a mesma pessoa
+  }
+  // O que aparece ao lado do nome: o código das obras dele na planilha (ou o do cadastro)
+  // e os colaboradores do Cadastro de Equipes
+  function info(nome) {
+    const cont = {};
+    dados().forEach(o => {
+      if (pontos(nome, o.enc) <= 0) return;
+      const c = (String(o.equipe || '').match(/\d{3,}/) || [''])[0];
+      if (c) cont[c] = (cont[c] || 0) + 1;
+    });
+    const cad = doCadastro(nome);
+    const cod = Object.keys(cont).sort((x, y) => cont[y] - cont[x])[0] || (cad && cad.cod) || '';
+    return { cod, colab: cad ? cad.colab : '', alojada: !!(cad && cad.alojada) };
   }
   function carregar() {
     if (A.carregando) return A.carregando;
@@ -8235,37 +8292,61 @@ setTimeout(presenceInit, 1500);
   }
 
   // ---------- sugestões ----------
+  // Encarregados da planilha do mês aberto, com quantas obras em aberto cada um tem
+  function encarregadosDoMes() {
+    const m = new Map();
+    dados().forEach(o => {
+      const nome = nomeLimpo(o.enc).toUpperCase(), k = nomes(nome).join(' ');
+      if (!k) return;
+      const e = m.get(k) || { nome, abertas: 0, total: 0 };
+      e.total++;
+      if (o.temCoord && aberta(o)) e.abertas++;
+      m.set(k, e);
+    });
+    return Array.from(m.values());
+  }
   function calcular() {
     const obras = obrasAbertas();
-    const conta = {};
-    A.equipes.forEach(t => { const c = cod(t.cod); if (c) conta[c] = (conta[c] || 0) + 1; });
-    const repetidos = {};
-    Object.keys(conta).forEach(c => { if (conta[c] > 1) repetidos[c] = true; });
-    const porNome = {};
-    A.equipes.forEach(t => { porNome[t.nome] = t; });
-    const res = A.lista.filter(temLocal).map(a => {
-      const turmas = (a.turmas || []).map(n => porNome[n] || { nome: n, cod: '', colab: '', alojada: true, foraDoCadastro: true });
-      const lista = obras.map(o => Object.assign({ o }, distancia(a, o))).sort((x, y) => x.custo - y.custo);
-      const porTurma = turmas.map(t => { const dela = lista.filter(x => obraDaTurma(x.o, t, repetidos)); return { t, dela, melhor: dela[0] || null }; });
-      return { a, turmas, porTurma, perto: lista.slice(0, 6) };
+    const alojs = A.lista.filter(temLocal);
+    const alojados = [];
+    alojs.forEach(a => encarregadosDe(a).forEach(nome => alojados.push({ nome, a })));
+    // cada obra vai para o encarregado alojado que melhor bate com o ENCARREGADO da planilha
+    const dono = new Map();
+    obras.forEach(o => {
+      let melhor = null, mp = 0;
+      alojados.forEach(x => { const p = pontos(x.nome, o.enc); if (p > mp) { mp = p; melhor = x; } });
+      if (melhor) dono.set(o, melhor);
     });
-    const comTurmas = res.filter(r => r.turmas.length);
+    const res = alojs.map(a => {
+      const lista = obras.map(o => Object.assign({ o }, distancia(a, o))).sort((x, y) => x.custo - y.custo);
+      const porEnc = encarregadosDe(a).map(nome => {
+        const dele = lista.filter(x => { const d = dono.get(x.o); return d && d.a === a && d.nome === nome; });
+        return { e: { nome, info: info(nome) }, dele, melhor: dele[0] || null };
+      });
+      return { a, nome: nomeAloj(a), encs: porEnc.map(p => p.e), porEnc, perto: lista.slice(0, 6) };
+    });
     const trocas = [];
-    res.forEach(r => r.porTurma.forEach(pt => pt.dela.forEach(x => {
+    res.forEach(r => r.porEnc.forEach(pe => pe.dele.forEach(x => {
       let melhor = null;
-      comTurmas.forEach(r2 => {
-        if (r2 === r) return;
+      res.forEach(r2 => {
+        if (r2 === r || !r2.encs.length) return;
         const d2 = distancia(r2.a, x.o);
         const estrada = x.estrada && d2.estrada;         // compara na mesma régua
         const dA = estrada ? x.km : x.reta, dB = estrada ? d2.km : d2.reta;
         if (dA - dB >= TROCA_KM && dB <= TROCA_FRACAO * dA && (!melhor || dB < melhor.dB)) melhor = { r2, dA, dB, estrada };
       });
-      if (melhor) trocas.push({ o: x.o, t: pt.t, de: r.a, para: melhor.r2.a, turmasPara: melhor.r2.turmas, dA: melhor.dA, dB: melhor.dB, estrada: melhor.estrada });
+      if (melhor) trocas.push({ o: x.o, e: pe.e, de: r, para: melhor.r2, dA: melhor.dA, dB: melhor.dB, estrada: melhor.estrada });
     })));
     trocas.sort((p, q) => (q.dA - q.dB) - (p.dA - p.dB));
-    const alojadas = new Set();
-    A.lista.forEach(a => (a.turmas || []).forEach(n => alojadas.add(n)));
-    return { res, trocas, nObras: obras.length, semAlojamento: A.equipes.filter(t => t.alojada && !alojadas.has(t.nome)) };
+    // encarregados com obra em aberto no mês que não estão em nenhum alojamento
+    const semAloj = new Map();
+    obras.forEach(o => {
+      if (dono.has(o)) return;
+      const nome = nomeLimpo(o.enc).toUpperCase(), k = nomes(nome).join(' ');
+      if (!k) return;
+      semAloj.set(k, { nome, n: ((semAloj.get(k) || {}).n || 0) + 1 });
+    });
+    return { res, trocas, nObras: obras.length, semAlojamento: Array.from(semAloj.values()).sort((p, q) => q.n - p.n || p.nome.localeCompare(q.nome, 'pt-BR')) };
   }
 
   // ---------- mapa ----------
@@ -8295,9 +8376,11 @@ setTimeout(presenceInit, 1500);
     A.calc = calcular();
     if (!A.mostrar) return;
     A.calc.res.forEach(r => {
-      const m = L.marker([r.a.lat, r.a.lon], { icon: iconeCasa(), zIndexOffset: 1000, title: 'Alojamento ' + r.a.nome, alt: 'Alojamento ' + r.a.nome }).addTo(A.camada);
-      m.bindTooltip('<div style="font-family:\'Barlow\',sans-serif;"><b style="color:#1a365d;">🏠 ' + escH(r.a.nome) + '</b><br><span style="font-size:0.7rem;color:#718096;font-weight:700;">'
-        + r.turmas.length + (r.turmas.length === 1 ? ' turma' : ' turmas') + '</span></div>', { direction: 'top', className: 'mapa-hover-tip' });
+      const m = L.marker([r.a.lat, r.a.lon], { icon: iconeCasa(), zIndexOffset: 1000, title: r.nome, alt: r.nome }).addTo(A.camada);
+      const quemFica = r.encs.slice(0, 4).map(e => escH(e.nome)).join('<br>') + (r.encs.length > 4 ? '<br>e mais ' + (r.encs.length - 4) : '');
+      m.bindTooltip('<div style="font-family:\'Barlow\',sans-serif;"><b style="color:#1a365d;">🏠 ' + escH(r.nome) + '</b>'
+        + (quemFica ? '<br><span style="font-size:0.7rem;color:#4a5568;font-weight:700;">' + quemFica + '</span>' : '') + '</div>',
+        { direction: 'top', className: 'mapa-hover-tip' });
       m.bindPopup(() => popupHtml(r.a.id), { maxWidth: 340, minWidth: 270 });
       m.on('popupopen', () => {
         A.aberto = r.a.id;
@@ -8314,40 +8397,41 @@ setTimeout(presenceInit, 1500);
     });
     if (aberto && A.marcadores[aberto]) A.marcadores[aberto].openPopup();
   }
-  // Linha tracejada do alojamento até a melhor obra de cada turma
+  // Linha tracejada do alojamento até a melhor obra de cada encarregado
   function desenharLinhas(id) {
     if (!A.linhas) return;
     A.linhas.clearLayers();
     const r = ((A.calc && A.calc.res) || []).find(x => x.a.id === id);
     if (!r) return;
-    r.porTurma.forEach(pt => {
-      if (!pt.melhor) return;
-      L.polyline([[r.a.lat, r.a.lon], [pt.melhor.o.lat, pt.melhor.o.lon]],
+    r.porEnc.forEach(pe => {
+      if (!pe.melhor) return;
+      L.polyline([[r.a.lat, r.a.lon], [pe.melhor.o.lat, pe.melhor.o.lon]],
         { color: '#1a365d', weight: 2.5, opacity: 0.85, dashArray: '6 6', interactive: false }).addTo(A.linhas);
     });
   }
   const linkObra = x => '<a href="#" data-aloj-acao="obra" data-pep="' + escH(x.o.pep) + '" style="color:#2b6cb0;font-weight:800;text-decoration:none;">' + escH(x.o.titulo || x.o.pep) + '</a>';
+  const infoTxt = inf => inf ? [inf.cod ? 'cód. ' + inf.cod : '', (inf.colab !== '' && inf.colab != null) ? inf.colab + ' colab.' : ''].filter(Boolean).join(' · ') : '';
   function popupHtml(id) {
     const r = ((A.calc && A.calc.res) || []).find(x => x.a.id === id);
     if (!r) return '<div style="font-family:\'Barlow\',sans-serif;">Alojamento não encontrado.</div>';
     const mes = mesAberto();
-    const turmas = r.porTurma.map(pt => {
-      const x = pt.melhor;
+    const linhas = r.porEnc.map(pe => {
+      const x = pe.melhor, info = infoTxt(pe.e.info);
       return '<div style="padding:7px 0;border-top:1px solid #edf0f2;">'
-        + '<div style="font-weight:800;color:#1a365d;font-size:0.76rem;">👷 ' + escH(pt.t.nome)
-        + (pt.t.cod ? ' <span style="color:#a0aec0;font-weight:700;">' + escH(pt.t.cod) + '</span>' : '') + '</div>'
+        + '<div style="font-weight:800;color:#1a365d;font-size:0.76rem;">👷 ' + escH(pe.e.nome)
+        + (info ? ' <span style="color:#a0aec0;font-weight:700;">' + escH(info) + '</span>' : '') + '</div>'
         + (x ? '<div style="font-size:0.72rem;color:#2d3748;margin-top:2px;line-height:1.4;">Melhor obra: ' + linkObra(x) + (x.o.mun ? ' · ' + escH(x.o.mun) : '')
             + '<br><span style="font-weight:700;color:#4a5568;">' + textoDist(x) + '</span>'
-            + (pt.dela.length > 1 ? '<span style="color:#a0aec0;font-weight:700;"> · mais ' + (pt.dela.length - 1) + ' obra(s) da turma</span>' : '') + '</div>'
-           : '<div style="font-size:0.72rem;color:#a0aec0;font-weight:700;margin-top:2px;">Nenhuma obra em aberto da turma' + (mes ? ' em ' + mes : '') + '.</div>')
+            + (pe.dele.length > 1 ? '<span style="color:#a0aec0;font-weight:700;"> · mais ' + (pe.dele.length - 1) + (pe.dele.length === 2 ? ' obra' : ' obras') + ' do encarregado</span>' : '') + '</div>'
+           : '<div style="font-size:0.72rem;color:#a0aec0;font-weight:700;margin-top:2px;">Nenhuma obra em aberto com este encarregado na planilha' + (mes ? ' em ' + mes : '') + '.</div>')
         + '</div>';
     }).join('');
-    const vazio = !r.turmas.length ? '<div style="font-size:0.74rem;color:#718096;font-weight:600;padding:6px 0;border-top:1px solid #edf0f2;">Nenhuma turma neste alojamento ainda.</div>' : '';
+    const vazio = !r.encs.length ? '<div style="font-size:0.74rem;color:#718096;font-weight:600;padding:6px 0;border-top:1px solid #edf0f2;">Nenhum encarregado neste alojamento ainda.</div>' : '';
     const btn = 'flex:1;padding:6px 0;border-radius:7px;font-family:\'Barlow\',sans-serif;font-size:0.68rem;font-weight:800;cursor:pointer;border:none;';
     return '<div style="font-family:\'Barlow\',sans-serif;min-width:250px;">'
       + '<div style="font-size:0.62rem;font-weight:800;color:#2c5282;letter-spacing:1.5px;">ALOJAMENTO</div>'
-      + '<div style="font-size:0.95rem;font-weight:800;color:#1a365d;margin-bottom:6px;">🏠 ' + escH(r.a.nome) + '</div>'
-      + turmas + vazio
+      + '<div style="font-size:0.95rem;font-weight:800;color:#1a365d;margin-bottom:6px;">🏠 ' + escH(r.nome) + '</div>'
+      + linhas + vazio
       + '<div style="display:flex;gap:6px;margin-top:8px;">'
       + '<button data-aloj-acao="painel" data-id="' + escH(r.a.id) + '" style="' + btn + 'background:#1a365d;color:#fff;">Ver detalhes</button>'
       + '<button data-aloj-acao="editar" data-id="' + escH(r.a.id) + '" style="' + btn + 'background:#ebf4ff;color:#2b6cb0;">Editar</button>'
@@ -8437,7 +8521,10 @@ setTimeout(presenceInit, 1500);
     ov.addEventListener('change', e => {
       if (e.target && e.target.id === 'aloj-mostrar') { A.mostrar = !!e.target.checked; desenhar(true); }
     });
-    ov.addEventListener('input', e => { if (e.target && e.target.id === 'aloj-local') mostrarLeituraLocal(); });
+    ov.addEventListener('input', e => {
+      if (e.target && e.target.id === 'aloj-local') mostrarLeituraLocal();
+      if (e.target && e.target.id === 'aloj-busca') filtrarEncarregados();
+    });
     document.body.appendChild(ov);
     return ov;
   }
@@ -8460,8 +8547,8 @@ setTimeout(presenceInit, 1500);
     const nome = v('aloj-nome'), local = v('aloj-local');
     if (nome !== null) A.form.nome = nome;
     if (local !== null) A.form.local = local;
-    const marcadas = document.querySelectorAll('#mapa-aloj-overlay input.aloj-turma');
-    if (marcadas.length) A.form.turmas = Array.from(marcadas).filter(c => c.checked).map(c => c.value);
+    const caixas = document.querySelectorAll('#mapa-aloj-overlay input.aloj-enc');
+    if (caixas.length) A.form.encarregados = Array.from(caixas).filter(c => c.checked).map(c => c.value);
   }
   function mostrarLeituraLocal() {
     const el = document.getElementById('aloj-local-ok'), inp = document.getElementById('aloj-local');
@@ -8474,33 +8561,44 @@ setTimeout(presenceInit, 1500);
       ? '<span style="color:#276749;">✔ ' + coordFmt(p.lat, p.lon) + '</span>'
       : '<span style="color:#b7791f;">' + coordFmt(p.lat, p.lon) + ' fica fora do Brasil. Confira a ordem: latitude primeiro, depois longitude.</span>';
   }
-  function novo() { lerForm(); A.form = { id: null, nome: '', local: '', turmas: [] }; A.erro = ''; renderPainel(true); focar('aloj-nome'); }
+  function filtrarEncarregados() {
+    const busca = document.getElementById('aloj-busca');
+    const t = sem(busca ? busca.value : '');
+    document.querySelectorAll('#mapa-aloj-overlay .aloj-item').forEach(el => {
+      el.style.display = (!t || (el.getAttribute('data-busca') || '').indexOf(t) >= 0) ? 'flex' : 'none';
+    });
+  }
+  function novo() { lerForm(); A.form = { id: null, nome: '', local: '', encarregados: [] }; A.erro = ''; renderPainel(true); focar('aloj-busca'); }
   function editar(id) {
     const a = A.lista.find(x => x.id === id);
     if (!a) return;
-    A.form = { id: a.id, nome: a.nome || '', local: temLocal(a) ? coordFmt(a.lat, a.lon) : '', turmas: (a.turmas || []).slice() };
+    A.form = { id: a.id, nome: a.nome || '', local: temLocal(a) ? coordFmt(a.lat, a.lon) : '', encarregados: encarregadosDe(a).slice() };
     A.erro = '';
     A.foco = id;
     if (!painelAberto()) abrirPainel(id, true); else renderPainel(true);
-    focar('aloj-nome');
+    focar('aloj-busca');
   }
   const focar = id => setTimeout(() => { const el = document.getElementById(id); if (el) el.focus(); }, 30);
   async function salvarForm() {
     lerForm();
     const f = A.form;
     if (!f || A.salvando) return;
+    const encs = (f.encarregados || []).slice();
     const nome = String(f.nome || '').trim();
     const local = lerLocal(f.local);
-    if (!nome) { A.erro = 'Dê um nome ao alojamento.'; renderPainel(true); focar('aloj-nome'); return; }
+    if (!encs.length) { A.erro = 'Marque pelo menos um encarregado que fica neste alojamento.'; renderPainel(true); focar('aloj-busca'); return; }
     if (!local) { A.erro = 'Informe o local: cole o link do Google Maps, digite as coordenadas ou use “Marcar no mapa”.'; renderPainel(true); focar('aloj-local'); return; }
-    const turmas = (f.turmas || []).slice();
     const id = f.id || ('a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
     A.salvando = true; A.erro = ''; renderPainel(true);
     try {
       await gravar(lista => {
-        // a turma que vem para este alojamento sai dos outros
-        lista.forEach(a => { if (a.id !== id) a.turmas = (a.turmas || []).filter(n => turmas.indexOf(n) < 0); });
-        const dados = { id, nome, lat: +local.lat.toFixed(6), lon: +local.lon.toFixed(6), turmas, atualizado: new Date().toISOString(), por: quem() };
+        lista.forEach(a => {
+          if (!a.encarregados && a.turmas) a.encarregados = a.turmas;   // formato da primeira versão
+          delete a.turmas;
+          // o encarregado que vem para este alojamento sai dos outros
+          if (a.id !== id) a.encarregados = (a.encarregados || []).filter(n => !encs.some(e => mesmoEncarregado(e, n)));
+        });
+        const dados = { id, nome, lat: +local.lat.toFixed(6), lon: +local.lon.toFixed(6), encarregados: encs, atualizado: new Date().toISOString(), por: quem() };
         const i = lista.findIndex(a => a.id === id);
         if (i >= 0) lista[i] = Object.assign({}, lista[i], dados); else lista.push(dados);
         return lista;
@@ -8518,7 +8616,7 @@ setTimeout(presenceInit, 1500);
   async function remover(id) {
     const a = A.lista.find(x => x.id === id);
     if (!a) return;
-    if (!confirm('Remover o alojamento “' + a.nome + '”?\n\nAs turmas dele ficam sem alojamento no mapa.')) return;
+    if (!confirm('Remover “' + nomeAloj(a) + '”?\n\nOs encarregados dele ficam sem alojamento no mapa.')) return;
     try { await gravar(lista => lista.filter(x => x.id !== id)); if (A.form && A.form.id === id) A.form = null; }
     catch (e) { A.erro = 'Não removeu: ' + e.message + '. Tente de novo.'; }
     renderPainel(true);
@@ -8532,37 +8630,42 @@ setTimeout(presenceInit, 1500);
       : temRota ? 'Distâncias por estrada.' : '';
   }
   function htmlForm() {
-    const f = A.form;
+    const f = A.form, mes = mesAberto();
     const lbl = 'display:block;font-size:0.68rem;font-weight:800;color:#4a5568;letter-spacing:0.5px;margin:12px 0 5px;';
     const inp = 'width:100%;box-sizing:border-box;padding:9px 12px;border:1.5px solid #bee3f8;border-radius:9px;font-family:\'Barlow\',sans-serif;font-size:0.85rem;font-weight:600;color:#1a365d;background:#fff;';
-    const dono = {};
-    A.lista.forEach(a => (a.turmas || []).forEach(n => { if (a.id !== f.id) dono[n] = a.nome; }));
-    const conhecidas = new Set(A.equipes.map(t => t.nome));
-    const lista = A.equipes.slice().sort((x, y) => (y.alojada - x.alojada) || x.nome.localeCompare(y.nome, 'pt-BR'))
-      .concat((f.turmas || []).filter(n => !conhecidas.has(n)).map(n => ({ nome: n, cod: '', colab: '', alojada: true, foraDoCadastro: true })));
-    const caixas = lista.length ? lista.map(t => {
-      const marc = (f.turmas || []).indexOf(t.nome) >= 0;
-      const extra = [t.cod, t.colab !== '' ? t.colab + ' colab.' : '', t.alojada ? '' : 'não alojada', t.foraDoCadastro ? 'fora do cadastro' : '', dono[t.nome] ? 'hoje em ' + dono[t.nome] : '']
-        .filter(Boolean).join(' · ');
-      return '<label style="display:flex;gap:8px;align-items:flex-start;padding:5px 2px;font-size:0.78rem;font-weight:700;color:#2d3748;break-inside:avoid;cursor:pointer;">'
-        + '<input type="checkbox" class="aloj-turma" value="' + escH(t.nome) + '"' + (marc ? ' checked' : '') + ' style="margin-top:2px;">'
-        + '<span>' + escH(t.nome) + (extra ? '<br><span style="font-size:0.66rem;color:#a0aec0;font-weight:700;">' + escH(extra) + '</span>' : '') + '</span></label>';
-    }).join('') : '<div style="font-size:0.76rem;color:#a0aec0;font-weight:700;padding:6px;">Nenhuma equipe no Cadastro de Equipes.</div>';
-    const avisoCad = A.carregado && !A.cadastroOk
-      ? '<div style="font-size:0.72rem;color:#b7791f;font-weight:700;margin-top:6px;">Não consegui ler o Cadastro de Equipes agora; aparecem só as turmas que já estavam neste alojamento.</div>' : '';
+    const ondeEsta = nome => { const a = A.lista.find(x => x.id !== f.id && encarregadosDe(x).some(n => mesmoEncarregado(n, nome))); return a ? nomeAloj(a) : ''; };
+    // encarregados da planilha do mês, depois os do Cadastro de Equipes, depois os que já estão aqui
+    const itens = [];
+    const achar = nome => itens.find(it => mesmoEncarregado(it.nome, nome));
+    encarregadosDoMes().forEach(e => itens.push({ nome: e.nome, abertas: e.abertas, total: e.total }));
+    A.equipes.forEach(t => { if (!achar(t.nome)) itens.push({ nome: t.nome, abertas: 0, total: 0 }); });
+    (f.encarregados || []).forEach(n => { if (!achar(n)) itens.push({ nome: n, abertas: 0, total: 0 }); });
+    itens.forEach(it => { it.info = info(it.nome); });
+    itens.sort((p, q) => (q.abertas - p.abertas) || ((q.info.alojada ? 1 : 0) - (p.info.alojada ? 1 : 0)) || p.nome.localeCompare(q.nome, 'pt-BR'));
+    const emMes = mes ? ' em ' + mes : '';
+    const caixas = itens.length ? itens.map(it => {
+      const marc = (f.encarregados || []).some(n => mesmoEncarregado(n, it.nome));
+      const onde = ondeEsta(it.nome);
+      const extra = [it.abertas ? it.abertas + (it.abertas === 1 ? ' obra em aberto' : ' obras em aberto') + emMes : 'sem obra em aberto' + emMes,
+        infoTxt(it.info), onde ? 'hoje em ' + onde : ''].filter(Boolean).join(' · ');
+      return '<label class="aloj-item" data-busca="' + escH(sem(it.nome)) + '" style="display:flex;gap:8px;align-items:flex-start;padding:5px 2px;font-size:0.78rem;font-weight:700;color:#2d3748;break-inside:avoid;cursor:pointer;">'
+        + '<input type="checkbox" class="aloj-enc" value="' + escH(it.nome) + '"' + (marc ? ' checked' : '') + ' style="margin-top:2px;">'
+        + '<span>' + escH(it.nome) + '<br><span style="font-size:0.66rem;color:#a0aec0;font-weight:700;">' + escH(extra) + '</span></span></label>';
+    }).join('') : '<div style="font-size:0.76rem;color:#a0aec0;font-weight:700;padding:6px;">Nenhum encarregado na planilha deste mês nem no Cadastro de Equipes.</div>';
     const btn = 'padding:9px 18px;border-radius:9px;font-family:\'Barlow\',sans-serif;font-size:0.82rem;font-weight:800;cursor:pointer;border:none;';
     return '<div style="margin:14px 22px 0;padding:14px 16px 16px;border:2px solid #bee3f8;background:#f5faff;border-radius:12px;">'
       + '<div style="font-size:0.85rem;font-weight:800;color:#1a365d;">' + (f.id ? 'Editar alojamento' : 'Novo alojamento') + '</div>'
-      + '<label for="aloj-nome" style="' + lbl + '">Nome</label>'
-      + '<input id="aloj-nome" type="text" autocomplete="off" placeholder="Ex.: Casa de Senhor do Bonfim" value="' + escH(f.nome) + '" style="' + inp + '">'
+      + '<div style="' + lbl + '">Encarregados que ficam aqui</div>'
+      + '<input id="aloj-busca" type="search" autocomplete="off" placeholder="Buscar encarregado" aria-label="Buscar encarregado" style="' + inp + 'margin-bottom:6px;">'
+      + '<div id="aloj-lista" style="max-height:260px;overflow:auto;border:1.5px solid #e2e8f0;border-radius:9px;padding:6px 10px;background:#fff;column-width:240px;column-gap:16px;">' + caixas + '</div>'
+      + '<div style="font-size:0.68rem;color:#a0aec0;font-weight:600;margin-top:4px;">A lista traz os encarregados da planilha' + emMes + ' e os do Cadastro de Equipes.</div>'
       + '<label for="aloj-local" style="' + lbl + '">Local</label>'
       + '<div style="display:flex;gap:8px;flex-wrap:wrap;">'
       + '<input id="aloj-local" type="text" autocomplete="off" placeholder="Link do Google Maps ou -10.4612, -40.1934" value="' + escH(f.local) + '" style="' + inp + 'flex:1;min-width:220px;width:auto;">'
       + '<button data-aloj-acao="marcar" style="' + btn + 'background:#1a365d;color:#fff;white-space:nowrap;">📍 Marcar no mapa</button></div>'
       + '<div id="aloj-local-ok" style="font-size:0.72rem;font-weight:700;margin-top:5px;min-height:1em;"></div>'
-      + '<div style="' + lbl + '">Turmas que ficam aqui</div>'
-      + '<div style="max-height:240px;overflow:auto;border:1.5px solid #e2e8f0;border-radius:9px;padding:6px 10px;background:#fff;column-width:220px;column-gap:16px;">' + caixas + '</div>'
-      + avisoCad
+      + '<label for="aloj-nome" style="' + lbl + '">Nome do alojamento <span style="font-weight:600;color:#a0aec0;letter-spacing:0;">(opcional)</span></label>'
+      + '<input id="aloj-nome" type="text" autocomplete="off" placeholder="Sem nome, aparece como “Alojamento de” e os encarregados" value="' + escH(f.nome) + '" style="' + inp + '">'
       + '<div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap;">'
       + '<button data-aloj-acao="salvar" style="' + btn + 'background:linear-gradient(135deg,#1a365d,#2c5282);color:#fff;"' + (A.salvando ? ' disabled' : '') + '>' + (A.salvando ? 'Salvando…' : 'Salvar alojamento') + '</button>'
       + '<button data-aloj-acao="cancelar" style="' + btn + 'background:#edf2f7;color:#4a5568;">Cancelar</button></div></div>';
@@ -8571,32 +8674,32 @@ setTimeout(presenceInit, 1500);
     const a = r.a, mes = mesAberto();
     const cel = 'padding:8px 10px;border-top:1px solid #edf0f2;vertical-align:top;';
     const th = 'padding:7px 10px;text-align:left;font-size:0.64rem;letter-spacing:0.8px;color:#a0aec0;font-weight:800;';
-    const linhasTurma = r.porTurma.map(pt => {
-      const x = pt.melhor, outras = pt.dela.slice(1, 3);
+    const linhasEnc = r.porEnc.map(pe => {
+      const x = pe.melhor, outras = pe.dele.slice(1, 3), info = infoTxt(pe.e.info);
       return '<tr>'
-        + '<td style="' + cel + 'white-space:nowrap;"><b style="color:#1a365d;">' + escH(pt.t.nome) + '</b>'
-        + (pt.t.cod || pt.t.colab !== '' ? '<br><span style="font-size:0.66rem;color:#a0aec0;font-weight:700;">' + escH([pt.t.cod, pt.t.colab !== '' ? pt.t.colab + ' colab.' : ''].filter(Boolean).join(' · ')) + '</span>' : '') + '</td>'
+        + '<td style="' + cel + '"><b style="color:#1a365d;">' + escH(pe.e.nome) + '</b>'
+        + (info ? '<br><span style="font-size:0.66rem;color:#a0aec0;font-weight:700;">' + escH(info) + '</span>' : '') + '</td>'
         + (x ? '<td style="' + cel + '">' + linkObra(x) + '<br><span style="font-size:0.66rem;color:#a0aec0;font-weight:700;">' + escH(x.o.pep) + (x.o.mun ? ' · ' + escH(x.o.mun) : '') + '</span></td>'
              + '<td style="' + cel + 'white-space:nowrap;font-weight:700;color:#2d3748;">' + textoDist(x) + '</td>'
              + '<td style="' + cel + 'font-size:0.72rem;color:#718096;">' + (outras.length ? outras.map(y => linkObra(y) + ' <span style="color:#a0aec0;">(' + textoDist(y) + ')</span>').join('<br>')
-                 + (pt.dela.length > 3 ? '<br><span style="color:#a0aec0;">e mais ' + (pt.dela.length - 3) + '</span>' : '') : '—') + '</td>'
-           : '<td colspan="3" style="' + cel + 'color:#a0aec0;font-weight:700;">Nenhuma obra em aberto da turma' + (mes ? ' em ' + mes : '') + ' (pelo CÓDIGO EQUIPE ou pelo nome na planilha).</td>')
+                 + (pe.dele.length > 3 ? '<br><span style="color:#a0aec0;">e mais ' + (pe.dele.length - 3) + '</span>' : '') : '—') + '</td>'
+           : '<td colspan="3" style="' + cel + 'color:#a0aec0;font-weight:700;">Nenhuma obra em aberto com este encarregado na planilha' + (mes ? ' em ' + mes : '') + '.</td>')
         + '</tr>';
     }).join('');
-    const tabela = r.turmas.length
+    const tabela = r.encs.length
       ? '<div style="overflow-x:auto;margin-top:10px;"><table style="width:100%;border-collapse:collapse;font-size:0.78rem;">'
-        + '<thead><tr><th style="' + th + '">TURMA</th><th style="' + th + '">MELHOR OBRA AGORA</th><th style="' + th + '">DISTÂNCIA</th><th style="' + th + '">PRÓXIMAS DA TURMA</th></tr></thead>'
-        + '<tbody>' + linhasTurma + '</tbody></table></div>'
-      : '<div style="font-size:0.76rem;color:#718096;font-weight:600;margin-top:10px;">Nenhuma turma neste alojamento. Use “Editar” para escolher as turmas.</div>';
+        + '<thead><tr><th style="' + th + '">ENCARREGADO</th><th style="' + th + '">MELHOR OBRA AGORA</th><th style="' + th + '">DISTÂNCIA</th><th style="' + th + '">PRÓXIMAS DELE</th></tr></thead>'
+        + '<tbody>' + linhasEnc + '</tbody></table></div>'
+      : '<div style="font-size:0.76rem;color:#718096;font-weight:600;margin-top:10px;">Nenhum encarregado neste alojamento. Use “Editar” para escolher.</div>';
     const perto = r.perto.length
       ? '<div style="margin-top:10px;font-size:0.72rem;color:#4a5568;line-height:1.6;"><b style="color:#2c5282;">Obras em aberto mais perto daqui:</b> '
-        + r.perto.slice(0, 5).map(x => linkObra(x) + ' <span style="color:#a0aec0;">(' + textoDist(x) + (x.o.enc ? ', planilha: ' + escH(String(x.o.enc).split(' - ')[0]) : '') + ')</span>').join(' · ') + '</div>'
+        + r.perto.slice(0, 5).map(x => linkObra(x) + ' <span style="color:#a0aec0;">(' + textoDist(x) + (x.o.enc ? ', ' + escH(nomeLimpo(x.o.enc)) : '') + ')</span>').join(' · ') + '</div>'
       : '';
     const mini = 'padding:5px 11px;border-radius:7px;font-family:\'Barlow\',sans-serif;font-size:0.7rem;font-weight:800;cursor:pointer;border:none;';
     return '<div id="aloj-cartao-' + escH(a.id) + '" style="border:1.5px solid ' + (A.foco === a.id ? '#90cdf4' : '#e2e8f0') + ';border-radius:12px;padding:12px 14px;margin-top:14px;">'
       + '<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start;">'
-      + '<div><div style="font-weight:800;color:#1a365d;font-size:0.95rem;">🏠 ' + escH(a.nome) + '</div>'
-      + '<div style="font-size:0.7rem;color:#718096;font-weight:600;">' + r.turmas.length + (r.turmas.length === 1 ? ' turma' : ' turmas') + ' · '
+      + '<div><div style="font-weight:800;color:#1a365d;font-size:0.95rem;">🏠 ' + escH(r.nome) + '</div>'
+      + '<div style="font-size:0.7rem;color:#718096;font-weight:600;">' + r.encs.length + (r.encs.length === 1 ? ' encarregado' : ' encarregados') + ' · '
       + '<a href="https://www.google.com/maps?q=' + a.lat + ',' + a.lon + '" target="_blank" rel="noopener" style="color:#2b6cb0;">' + coordFmt(a.lat, a.lon) + '</a></div></div>'
       + '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
       + '<button data-aloj-acao="ver" data-id="' + escH(a.id) + '" style="' + mini + 'background:#1a365d;color:#fff;">Ver no mapa</button>'
@@ -8607,14 +8710,14 @@ setTimeout(presenceInit, 1500);
   function htmlTrocas(trocas) {
     if (!trocas.length) return '';
     const itens = trocas.slice(0, 12).map(x => {
-      const turmas = x.turmasPara.map(t => escH(t.nome)).join(', ');
+      const lista = x.para.encs.map(e => escH(e.nome)).join(', ');
       return '<li style="margin:6px 0;">' + linkObra({ o: x.o }) + (x.o.mun ? ' <span style="color:#a0aec0;">· ' + escH(x.o.mun) + '</span>' : '')
-        + '<br><span style="color:#4a5568;">Está com <b>' + escH(x.t.nome) + '</b>, a ' + kmFmt(x.dA) + ' de ' + escH(x.de.nome)
-        + '. Fica a <b>' + kmFmt(x.dB) + '</b> de ' + escH(x.para.nome) + (turmas ? ' (' + turmas + ')' : '') + (x.estrada ? ', por estrada' : ', em linha reta') + '.</span></li>';
+        + '<br><span style="color:#4a5568;">Está com <b>' + escH(x.e.nome) + '</b>, a ' + kmFmt(x.dA) + ' de ' + escH(x.de.nome)
+        + '. Fica a <b>' + kmFmt(x.dB) + '</b> de ' + escH(x.para.nome) + (lista ? ' (' + lista + ')' : '') + (x.estrada ? ', por estrada' : ', em linha reta') + '.</span></li>';
     }).join('');
     return '<div style="margin-top:20px;padding:12px 14px;border-radius:12px;background:#fffaf0;border:1.5px solid #fbd38d;">'
       + '<div style="font-weight:800;color:#7b341e;font-size:0.85rem;">Obras que ficam melhor para outro alojamento</div>'
-      + '<div style="font-size:0.72rem;color:#8a6a55;font-weight:600;margin-top:2px;">Obras de turmas alojadas que ficam pelo menos 30 km mais perto de outro alojamento.</div>'
+      + '<div style="font-size:0.72rem;color:#8a6a55;font-weight:600;margin-top:2px;">Obras de encarregados alojados que ficam pelo menos 30 km mais perto de outro alojamento.</div>'
       + '<ul style="margin:6px 0 0 18px;padding:0;font-size:0.76rem;line-height:1.45;">' + itens + '</ul>'
       + (trocas.length > 12 ? '<div style="font-size:0.72rem;color:#8a6a55;margin-top:4px;">E mais ' + (trocas.length - 12) + '.</div>' : '') + '</div>';
   }
@@ -8626,20 +8729,20 @@ setTimeout(presenceInit, 1500);
     // o que veio de fora do formulário, como o ponto marcado no mapa)
     const calc = A.calc = calcular();
     const mes = mesAberto();
-    const nTurmas = calc.res.reduce((s, r) => s + r.turmas.length, 0);
+    const nEnc = calc.res.reduce((s, r) => s + r.encs.length, 0);
     const resumo = !A.carregado ? 'Carregando…'
-      : calc.res.length + (calc.res.length === 1 ? ' alojamento · ' : ' alojamentos · ') + nTurmas + (nTurmas === 1 ? ' turma' : ' turmas')
+      : calc.res.length + (calc.res.length === 1 ? ' alojamento · ' : ' alojamentos · ') + nEnc + (nEnc === 1 ? ' encarregado' : ' encarregados')
         + ' · ' + calc.nObras + ' obras em aberto' + (mes ? ' em ' + mes : '');
     const vazio = A.carregado && !calc.res.length && !A.form
       ? '<div style="text-align:center;padding:34px 10px;color:#718096;"><div style="font-size:0.95rem;font-weight:800;color:#1a365d;">Nenhum alojamento cadastrado</div>'
-        + '<div style="font-size:0.8rem;font-weight:600;margin-top:4px;">Cadastre onde as turmas ficam para o mapa mostrar a melhor obra de cada uma.</div>'
+        + '<div style="font-size:0.8rem;font-weight:600;margin-top:4px;">Cadastre onde os encarregados ficam para o mapa mostrar a melhor obra de cada um.</div>'
         + '<button data-aloj-acao="novo" style="margin-top:14px;padding:9px 18px;border-radius:9px;border:none;background:linear-gradient(135deg,#1a365d,#2c5282);color:#fff;font-family:\'Barlow\',sans-serif;font-weight:800;font-size:0.82rem;cursor:pointer;">＋ Cadastrar o primeiro</button></div>'
       : '';
-    const semAloj = calc.semAlojamento.length
-      ? '<div style="margin-top:16px;font-size:0.74rem;color:#4a5568;font-weight:600;line-height:1.5;"><b style="color:#2c5282;">Alojadas no Cadastro de Equipes, sem alojamento aqui:</b> '
-        + calc.semAlojamento.map(t => escH(t.nome)).join(', ') + '. Edite um alojamento para incluí-las.</div>' : '';
+    const semAloj = calc.semAlojamento.length && calc.res.length
+      ? '<div style="margin-top:16px;font-size:0.74rem;color:#4a5568;font-weight:600;line-height:1.5;"><b style="color:#2c5282;">Encarregados com obra em aberto' + (mes ? ' em ' + mes : '') + ' sem alojamento:</b> '
+        + calc.semAlojamento.map(x => escH(x.nome) + ' (' + x.n + ')').join(', ') + '. Use “Novo alojamento” ou “Editar” para incluí-los.</div>' : '';
     const nota = calc.res.length
-      ? '<div style="margin-top:16px;font-size:0.68rem;color:#a0aec0;font-weight:600;line-height:1.5;">A obra de cada turma vem da coluna CÓDIGO EQUIPE da planilha (ou do nome do encarregado). '
+      ? '<div style="margin-top:16px;font-size:0.68rem;color:#a0aec0;font-weight:600;line-height:1.5;">A obra de cada encarregado vem da coluna ENCARREGADO da planilha. '
         + 'Em aberto é tudo que não está energizado, cancelado, retirado ou paralisado. A distância por estrada vem do OSRM e fica guardada neste navegador; sem ela, vale a linha reta.</div>' : '';
     ov.innerHTML = '<div role="dialog" aria-modal="true" aria-label="Alojamentos" style="background:#fff;border-radius:16px;max-width:920px;width:100%;font-family:\'Barlow\',sans-serif;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,0.3);">'
       + '<div style="padding:16px 22px;background:linear-gradient(135deg,#1a365d,#2c5282);color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px;">'
@@ -8648,7 +8751,8 @@ setTimeout(presenceInit, 1500);
       + '<div style="padding:12px 22px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;border-bottom:1px solid #e2e8f0;">'
       + (A.form ? '' : '<button data-aloj-acao="novo" style="padding:8px 14px;border-radius:9px;border:none;background:#1a365d;color:#fff;font-family:\'Barlow\',sans-serif;font-weight:800;font-size:0.78rem;cursor:pointer;">＋ Novo alojamento</button>')
       + '<label style="display:flex;gap:6px;align-items:center;font-size:0.76rem;font-weight:700;color:#4a5568;cursor:pointer;"><input type="checkbox" id="aloj-mostrar"' + (A.mostrar ? ' checked' : '') + '> Mostrar no mapa</label>'
-      + '<span id="aloj-status" style="font-size:0.72rem;color:#a0aec0;font-weight:700;"></span></div>'
+      + '<span id="aloj-status" style="font-size:0.72rem;color:#a0aec0;font-weight:700;flex:1;"></span>'
+      + '<button data-aloj-acao="gpm" style="padding:8px 14px;border-radius:9px;border:1.5px solid #bee3f8;background:#ebf8ff;color:#2b6cb0;font-family:\'Barlow\',sans-serif;font-weight:800;font-size:0.76rem;cursor:pointer;">📄 Arquivo do GPM</button></div>'
       + (A.form ? htmlForm() : '')
       + (A.erro ? '<div role="alert" style="margin:12px 22px 0;padding:9px 12px;border-radius:9px;background:#fff5f5;color:#c53030;font-size:0.78rem;font-weight:700;border-left:3px solid #c53030;">' + escH(A.erro) + '</div>' : '')
       + '<div style="padding:4px 22px 20px;">' + vazio + calc.res.map(htmlCartao).join('') + htmlTrocas(calc.trocas) + semAloj + nota + '</div></div>';
@@ -8659,6 +8763,371 @@ setTimeout(presenceInit, 1500);
       A.rolarPara = null;
       if (c && c.scrollIntoView) setTimeout(() => c.scrollIntoView({ block: 'nearest' }), 30);
     }
+  }
+
+
+  // ---------- programação do GPM: dias de cada obra e o arquivo imp_prog_obra.csv ----------
+  // Cada linha do arquivo é uma equipe numa obra em um dia. Os dias de cada obra ficam
+  // cadastrados em turno_data, chave "programacao_gpm" (compartilhado): { dias: { PEP: { de,
+  // ate } }, equipes: { encarregado: código }, escala, ini, fim, uteis }. Obra sem dias
+  // cadastrados vai na data padrão. Equipe = código do Cadastro de Equipes (ex.: DOUGLAS-JAC),
+  // achado pela matrícula escrita na planilha ou pelo nome; sem código, sugere NOME-UTD.
+  const CHAVE_PROG = 'programacao_gpm';
+  const GPM_CAB = 'Cod;Equipe;Obra;Escala;Dt Exec;Hora_Ini;Hora_Fim;NumSI;NumSIBloqueio;TipoSI;DescObs;atividade;qtd_planejada';
+  const SUFIXO_UTD = { JACOBINA: 'JAC', IRECE: 'IRC', SERRINHA: 'SRR' };
+  const G = { data: '', escala: 'MANHA/TARDE', ini: '08:00', fim: '17:48', uteis: true, utd: '',
+    dias: {}, editados: {}, codigos: {}, codigosSalvos: {}, codEditados: {}, fora: {}, foraObra: {}, abertos: {},
+    sujo: false, salvando: false, msg: '', erroProg: '', r: null };
+  const hojeISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const isoParaBR = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; };
+  const curtoBR = iso => { const m = String(iso || '').match(/^\d{4}-(\d{2})-(\d{2})$/); return m ? m[2] + '/' + m[1] : ''; };
+  const isoValido = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && !isNaN(Date.parse(s + 'T00:00:00Z'));
+  const campo = v => String(v == null ? '' : v).replace(/[;\r\n]+/g, ' ').trim();
+  const codigoLimpo = v => sem(campo(v)).replace(/\s+/g, ' ');
+  const sel = s => (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&');
+  // Dias de um período, um por linha do arquivo; "uteis" pula sábado e domingo
+  function diasEntre(de, ate, uteis) {
+    const out = [];
+    if (!isoValido(de) || !isoValido(ate) || de > ate) return out;
+    const fim = Date.parse(ate + 'T00:00:00Z');
+    for (let t = Date.parse(de + 'T00:00:00Z'), n = 0; t <= fim && n < 400; t += 864e5, n++) {
+      const d = new Date(t), dia = d.getUTCDay();
+      if (uteis && (dia === 0 || dia === 6)) continue;
+      out.push(d.toISOString().slice(0, 10));
+    }
+    return out;
+  }
+  // Período de uma obra: o cadastrado ou, sem cadastro, a data padrão
+  function periodoDa(pep) {
+    const r = G.dias[pep];
+    if (r && (r.de || r.ate)) return { de: r.de || r.ate, ate: r.ate || r.de, cadastrado: true };
+    return { de: G.data, ate: G.data, cadastrado: false };
+  }
+  function cadastroDoEncarregado(enc) {
+    const mat = (String(enc || '').split(' - ')[1] || '').replace(/\D/g, '');
+    if (mat) { const t = A.equipes.find(q => q.matricula && q.matricula.replace(/\D/g, '') === mat); if (t) return t; }
+    return doCadastro(enc);
+  }
+  function codigoSugerido(enc, utd) {
+    const cad = cadastroDoEncarregado(enc);
+    if (cad && cad.codigo) return { codigo: codigoLimpo(cad.codigo), doCadastro: true };
+    const primeiro = nomes(enc)[0] || '', suf = SUFIXO_UTD[sem(utd)] || '';
+    return { codigo: primeiro ? primeiro + (suf ? '-' + suf : '') : '', doCadastro: false };
+  }
+  // Obras em aberto da planilha do mês aberto, agrupadas por encarregado
+  function gruposGPM() {
+    const grupos = [];
+    let semEnc = 0, semPep = 0;
+    dados().forEach(o => {
+      if (!o || !aberta(o)) return;
+      if (G.utd && sem(o.utd) !== sem(G.utd)) return;
+      const pep = campo(o.pep);
+      if (!pep) { semPep++; return; }
+      const nome = nomeLimpo(o.enc).toUpperCase();
+      if (!nomes(nome).length) { semEnc++; return; }
+      let g = grupos.find(x => sem(x.utd) === sem(o.utd) && pontos(x.nome, nome) > 0);
+      if (!g) { g = { nome, utd: o.utd || '', enc: o.enc, obras: [] }; grupos.push(g); }
+      else if (nome.length > g.nome.length) g.nome = nome;      // fica o nome mais completo
+      if (!g.obras.some(x => campo(x.pep) === pep)) g.obras.push(o);
+    });
+    grupos.forEach(g => {
+      g.chave = sem(g.utd) + '|' + nomes(g.nome).join(' ');
+      const s = codigoSugerido(g.enc, g.utd);
+      g.sugerido = s.codigo; g.doCadastro = s.doCadastro;
+    });
+    grupos.sort((p, q) => sem(p.utd).localeCompare(sem(q.utd)) || p.nome.localeCompare(q.nome, 'pt-BR'));
+    return { grupos, semEnc, semPep };
+  }
+  const codigoDe = g => codigoLimpo(G.codigos[g.chave] != null ? G.codigos[g.chave] : (G.codigosSalvos[g.chave] != null ? G.codigosSalvos[g.chave] : g.sugerido));
+  const obrasMarcadas = r => { const out = []; r.grupos.forEach(g => { if (G.fora[g.chave]) return; g.obras.forEach(o => { if (!G.foraObra[g.chave + '|' + campo(o.pep)]) out.push({ g, o }); }); }); return out; };
+  // Uma linha por obra por dia, na ordem: encarregado, dia, obra
+  function linhasGPM(r) {
+    const out = [];
+    r.grupos.forEach(g => {
+      if (G.fora[g.chave]) return;
+      const cod = codigoDe(g), doGrupo = [];
+      g.obras.forEach((o, i) => {
+        const pep = campo(o.pep);
+        if (G.foraObra[g.chave + '|' + pep]) return;
+        const p = periodoDa(pep);
+        diasEntre(p.de, p.ate, G.uteis).forEach(dia => doGrupo.push({ dia, i, g, pep,
+          linha: ['', cod, pep, campo(G.escala), isoParaBR(dia), G.ini, G.fim, '', '', '', '', '', ''].join(';') }));
+      });
+      doGrupo.sort((x, y) => (x.dia < y.dia ? -1 : x.dia > y.dia ? 1 : x.i - y.i));
+      out.push.apply(out, doGrupo);
+    });
+    return out;
+  }
+  async function carregarProg() {
+    const v = await lerChave(CHAVE_PROG);
+    if (v === undefined) { G.erroProg = 'Não consegui ler os dias já cadastrados agora.'; return; }
+    G.erroProg = '';
+    const salvos = Object.assign({}, (v && v.dias) || {});
+    Object.keys(G.editados).forEach(p => { if (G.dias[p]) salvos[p] = G.dias[p]; else delete salvos[p]; });   // o que mudou aqui e não foi salvo
+    G.dias = salvos;
+    G.codigosSalvos = (v && v.equipes) || {};
+    if (v && !G.sujo) {
+      if (v.escala) G.escala = v.escala;
+      if (v.ini) G.ini = v.ini;
+      if (v.fim) G.fim = v.fim;
+      if (typeof v.uteis === 'boolean') G.uteis = v.uteis;
+    }
+  }
+  async function salvarProg() {
+    if (G.salvando) return false;
+    const padrao = {};
+    if (G.r) G.r.grupos.forEach(g => { padrao[g.chave] = g.sugerido; });
+    const editados = Object.keys(G.editados), codEditados = Object.keys(G.codEditados);
+    G.salvando = true; G.msg = ''; resumoGPM();
+    try {
+      const agora = new Date().toISOString(), limite = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+      const v = await gravarValor(CHAVE_PROG, atual => {
+        const x = (atual && typeof atual === 'object' && !Array.isArray(atual)) ? atual : {};
+        x.formato = 1; x.dias = x.dias || {}; x.equipes = x.equipes || {};
+        editados.forEach(p => { const r = G.dias[p]; if (r && (r.de || r.ate)) x.dias[p] = { de: r.de || r.ate, ate: r.ate || r.de, atualizado: agora, por: quem() }; else delete x.dias[p]; });
+        codEditados.forEach(ch => { const c = codigoLimpo(G.codigos[ch]); if (c && c !== padrao[ch]) x.equipes[ch] = c; else delete x.equipes[ch]; });
+        Object.keys(x.dias).forEach(p => { if ((x.dias[p].ate || x.dias[p].de || '') < limite) delete x.dias[p]; });   // já passou há mais de 60 dias
+        x.escala = G.escala; x.ini = G.ini; x.fim = G.fim; x.uteis = G.uteis; x.atualizado = agora; x.por = quem();
+        return x;
+      });
+      G.dias = Object.assign({}, v.dias); G.codigosSalvos = Object.assign({}, v.equipes);
+      codEditados.forEach(ch => { delete G.codigos[ch]; });
+      G.editados = {}; G.codEditados = {}; G.sujo = false;
+      G.msg = 'Dias salvos. A programação fica guardada para todos.';
+      return true;
+    } catch (e) {
+      G.msg = 'Não salvou: ' + e.message + '. Tente de novo.';
+      return false;
+    } finally { G.salvando = false; resumoGPM(); }
+  }
+  function gpmOverlay() {
+    let ov = document.getElementById('mapa-gpm-overlay');
+    if (ov) return ov;
+    ov = document.createElement('div');
+    ov.id = 'mapa-gpm-overlay';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:4000;display:none;align-items:flex-start;justify-content:center;padding:28px 12px;overflow:auto;';
+    ov.addEventListener('click', e => { if (e.target === ov) fecharGPM(); });
+    const mudou = e => {
+      const t = e.target;
+      if (!t || !t.getAttribute) return;
+      const ch = t.getAttribute('data-chave'), pep = t.getAttribute('data-pep');
+      if (t.classList.contains('gpm-enc')) G.fora[ch] = !t.checked;
+      else if (t.classList.contains('gpm-obra')) G.foraObra[ch + '|' + pep] = !t.checked;
+      else if (t.classList.contains('gpm-cod')) { G.codigos[ch] = t.value; G.codEditados[ch] = true; G.sujo = true; }
+      else if (t.classList.contains('gpm-de') || t.classList.contains('gpm-ate')) {
+        const r = Object.assign({ de: '', ate: '' }, G.dias[pep] || {});
+        if (t.classList.contains('gpm-de')) {
+          r.de = t.value;
+          if (r.de && (!r.ate || r.ate < r.de)) {          // o "até" acompanha o "de"
+            r.ate = r.de;
+            const o = ov.querySelector('.gpm-ate[data-pep="' + sel(pep) + '"]');
+            if (o) o.value = r.ate;
+          }
+        } else r.ate = t.value;
+        if (r.de || r.ate) G.dias[pep] = { de: r.de, ate: r.ate }; else delete G.dias[pep];
+        G.editados[pep] = true; G.sujo = true;
+        contarObra(pep);
+      }
+      else if (t.id === 'gpm-data') G.data = t.value;
+      else if (t.id === 'gpm-escala') G.escala = t.value;
+      else if (t.id === 'gpm-ini') G.ini = t.value;
+      else if (t.id === 'gpm-fim') G.fim = t.value;
+      else if (t.id === 'gpm-uteis') { G.uteis = !!t.checked; G.sujo = true; document.querySelectorAll('#mapa-gpm-overlay .gpm-ndias').forEach(el => contarObra(el.getAttribute('data-pep'))); }
+      else if (t.id === 'gpm-utd') { if (e.type === 'change') { G.utd = t.value; renderGPM(); } return; }
+      else return;
+      if (/^gpm-(escala|ini|fim)$/.test(t.id || '')) G.sujo = true;        // a data padrão não fica salva
+      G.msg = '';
+      resumoGPM();
+    };
+    ov.addEventListener('input', mudou);
+    ov.addEventListener('change', mudou);
+    ov.addEventListener('toggle', e => { const ch = e.target && e.target.getAttribute && e.target.getAttribute('data-chave'); if (ch) G.abertos[ch] = e.target.open; }, true);
+    document.body.appendChild(ov);
+    return ov;
+  }
+  function abrirGPM() {
+    const ov = gpmOverlay();
+    if (!G.data) G.data = hojeISO();
+    try { G.utd = (typeof mapaUTDFiltro !== 'undefined' && mapaUTDFiltro && mapaUTDFiltro !== 'TODAS') ? mapaUTDFiltro : ''; } catch (e) { G.utd = ''; }
+    G.msg = '';
+    ov.style.display = 'flex';
+    renderGPM();
+    Promise.all([carregar(), carregarProg()]).then(renderGPM);   // códigos do cadastro e dias já cadastrados
+  }
+  function fecharGPM() { const ov = document.getElementById('mapa-gpm-overlay'); if (ov) ov.style.display = 'none'; }
+  function obraDoPep(pep) {
+    if (!G.r) return null;
+    for (const g of G.r.grupos) { const o = g.obras.find(x => campo(x.pep) === pep); if (o) return o; }
+    return null;
+  }
+  // Atualiza a contagem de dias de uma obra sem redesenhar a janela (o campo continua em foco)
+  function contarObra(pep) {
+    const el = document.querySelector('#mapa-gpm-overlay .gpm-ndias[data-pep="' + sel(pep) + '"]');
+    if (!el) return;
+    const p = periodoDa(pep), n = diasEntre(p.de, p.ate, G.uteis).length;
+    const ruim = p.cadastrado && (!isoValido(p.de) || !isoValido(p.ate) || p.de > p.ate);
+    el.textContent = ruim ? 'período inválido' : (n + (n === 1 ? ' dia' : ' dias') + (p.cadastrado ? '' : ' (data padrão)'));
+    el.style.color = ruim ? '#c53030' : (p.cadastrado ? '#276749' : '#a0aec0');
+  }
+  function resumoGPM() {
+    const el = document.getElementById('gpm-resumo'), bt = document.getElementById('gpm-baixar'), bs = document.getElementById('gpm-salvar');
+    if (!el || !G.r) return;
+    const linhas = linhasGPM(G.r), marcadas = obrasMarcadas(G.r);
+    const encs = new Set(linhas.map(l => l.g.chave)).size;
+    const comDias = marcadas.filter(x => periodoDa(campo(x.o.pep)).cadastrado).length;
+    const invalidas = marcadas.filter(x => { const p = periodoDa(campo(x.o.pep)); return p.cadastrado && (!isoValido(p.de) || !isoValido(p.ate) || p.de > p.ate); }).map(x => campo(x.o.pep));
+    const semDiaUtil = marcadas.filter(x => { const p = periodoDa(campo(x.o.pep)); return isoValido(p.de) && isoValido(p.ate) && p.de <= p.ate && !diasEntre(p.de, p.ate, G.uteis).length; }).map(x => campo(x.o.pep));
+    const semCodigo = G.r.grupos.filter(g => !G.fora[g.chave] && !codigoDe(g)).map(g => g.nome);
+    const sugeridos = G.r.grupos.filter(g => !G.fora[g.chave] && !g.doCadastro && G.codigos[g.chave] == null && G.codigosSalvos[g.chave] == null).length;
+    const problemas = [];
+    if (marcadas.length > comDias && !isoValido(G.data)) problemas.push('Escolha a data padrão, ou cadastre os dias de todas as obras.');
+    if (invalidas.length) problemas.push('Período com o "até" antes do "de": ' + invalidas.slice(0, 5).join(', ') + (invalidas.length > 5 ? ' e mais ' + (invalidas.length - 5) : '') + '.');
+    if (!/^\d{2}:\d{2}$/.test(G.ini) || !/^\d{2}:\d{2}$/.test(G.fim)) problemas.push('Preencha a hora de início e de fim.');
+    if (!campo(G.escala)) problemas.push('Preencha a escala.');
+    if (semCodigo.length) problemas.push('Falta o código da equipe de ' + juntar(semCodigo) + '.');
+    if (!linhas.length && !problemas.length) problemas.push('Nenhuma linha para gerar.');
+    const notas = [];
+    notas.push(comDias + ' de ' + marcadas.length + (marcadas.length === 1 ? ' obra marcada tem' : ' obras marcadas têm') + ' dias cadastrados'
+      + (marcadas.length > comDias && isoValido(G.data) ? '; as outras vão em ' + isoParaBR(G.data) : '') + '.');
+    if (semDiaUtil.length) notas.push(semDiaUtil.length + (semDiaUtil.length === 1 ? ' obra cai' : ' obras caem') + ' só em fim de semana e fica' + (semDiaUtil.length === 1 ? '' : 'm') + ' de fora: ' + semDiaUtil.slice(0, 4).join(', ') + (semDiaUtil.length > 4 ? '…' : '') + '.');
+    if (sugeridos) notas.push(sugeridos + (sugeridos === 1 ? ' código foi sugerido' : ' códigos foram sugeridos') + ' porque não estão no Cadastro de Equipes; confira no GPM.');
+    if (G.r.semEnc) notas.push(G.r.semEnc + (G.r.semEnc === 1 ? ' obra em aberto sem encarregado' : ' obras em aberto sem encarregado') + ' na planilha não entram.');
+    if (G.r.semPep) notas.push(G.r.semPep + (G.r.semPep === 1 ? ' obra sem PEP não entra.' : ' obras sem PEP não entram.'));
+    if (G.erroProg) notas.push(G.erroProg);
+    const estado = G.salvando ? 'Salvando…' : (G.sujo ? 'Há mudanças não salvas.' : '');
+    el.innerHTML = '<div style="font-size:0.9rem;font-weight:800;color:#1a365d;">' + linhas.length + (linhas.length === 1 ? ' linha' : ' linhas') + ' · ' + encs + (encs === 1 ? ' encarregado' : ' encarregados')
+      + (estado ? ' <span style="font-size:0.72rem;color:#b7791f;">' + escH(estado) + '</span>' : '') + '</div>'
+      + (problemas.length ? '<div role="alert" style="color:#c53030;font-weight:700;margin-top:3px;">' + problemas.map(escH).join(' ') + '</div>' : '')
+      + '<div style="color:#8a6a55;font-weight:600;margin-top:3px;">' + notas.map(escH).join(' ') + '</div>'
+      + (G.msg ? '<div role="status" style="color:' + (/^Não salvou/.test(G.msg) ? '#c53030' : '#276749') + ';font-weight:700;margin-top:3px;">' + escH(G.msg) + '</div>' : '');
+    const trava = (b, off) => { if (!b) return; b.disabled = off; b.style.opacity = off ? '0.5' : '1'; b.style.cursor = off ? 'not-allowed' : 'pointer'; };
+    trava(bt, !!problemas.length || G.salvando);
+    trava(bs, !G.sujo || G.salvando);
+  }
+  function renderGPM() {
+    const ov = document.getElementById('mapa-gpm-overlay');
+    if (!ov || ov.style.display === 'none') return;
+    const r = G.r = gruposGPM();
+    const mes = mesAberto();
+    const inp = 'padding:7px 9px;border:1.5px solid #bee3f8;border-radius:8px;font-family:\'Barlow\',sans-serif;font-size:0.82rem;font-weight:700;color:#1a365d;background:#fff;box-sizing:border-box;';
+    const lbl = 'display:flex;flex-direction:column;gap:4px;font-size:0.66rem;font-weight:800;color:#4a5568;letter-spacing:0.5px;';
+    const mini = 'padding:4px 9px;border-radius:7px;border:1.5px solid #bee3f8;background:#ebf8ff;color:#2b6cb0;font-family:\'Barlow\',sans-serif;font-size:0.7rem;font-weight:800;cursor:pointer;white-space:nowrap;';
+    const utds = [];
+    dados().forEach(o => { if (o && o.utd && utds.indexOf(o.utd) < 0) utds.push(o.utd); });
+    utds.sort();
+    const opcoesUtd = '<option value="">Todas</option>' + utds.map(u => '<option value="' + escH(u) + '"' + (sem(u) === sem(G.utd) ? ' selected' : '') + '>' + escH(u.charAt(0) + u.slice(1).toLowerCase()) + '</option>').join('');
+    const td = 'padding:5px 7px;border-top:1px solid #edf0f2;vertical-align:middle;';
+    const grupos = r.grupos.map(g => {
+      const salvo = G.codigos[g.chave] == null && G.codigosSalvos[g.chave] != null;
+      const tag = salvo ? '<span style="font-size:0.66rem;color:#2b6cb0;font-weight:700;">salvo nesta tela</span>'
+        : g.doCadastro ? '<span style="font-size:0.66rem;color:#276749;font-weight:700;">do cadastro</span>'
+        : '<span style="font-size:0.66rem;color:#b7791f;font-weight:800;">sugerido, confira no GPM</span>';
+      const nDias = g.obras.filter(o => periodoDa(campo(o.pep)).cadastrado).length;
+      const obras = g.obras.map(o => {
+        const pep = campo(o.pep), fora = G.foraObra[g.chave + '|' + pep], reg = G.dias[pep] || {};
+        const previsto = (isoValido(o.ini) && isoValido(o.fim))
+          ? curtoBR(o.ini) + ' a ' + curtoBR(o.fim) + ' <button data-aloj-acao="gpm-usar" data-pep="' + escH(pep) + '" style="' + mini + 'padding:2px 7px;">usar</button>' : '—';
+        return '<tr>'
+          + '<td style="' + td + '"><input type="checkbox" class="gpm-obra" data-chave="' + escH(g.chave) + '" data-pep="' + escH(pep) + '"' + (fora ? '' : ' checked') + ' aria-label="Incluir ' + escH(pep) + '"></td>'
+          + '<td style="' + td + 'min-width:170px;"><b style="color:#2d3748;">' + escH(pep) + '</b><br><span style="color:#718096;">' + escH(o.titulo || '') + '</span>'
+          + '<br><span style="color:#a0aec0;font-weight:700;">' + escH([o.mun, o.status].filter(Boolean).join(' · ')) + '</span></td>'
+          + '<td style="' + td + 'white-space:nowrap;color:#718096;font-weight:700;">' + previsto + '</td>'
+          + '<td style="' + td + '"><input type="date" class="gpm-de" data-pep="' + escH(pep) + '" value="' + escH(reg.de || '') + '" aria-label="Primeiro dia de ' + escH(pep) + '" style="' + inp + 'width:138px;"></td>'
+          + '<td style="' + td + '"><input type="date" class="gpm-ate" data-pep="' + escH(pep) + '" value="' + escH(reg.ate || '') + '" aria-label="Último dia de ' + escH(pep) + '" style="' + inp + 'width:138px;"></td>'
+          + '<td style="' + td + 'white-space:nowrap;font-weight:800;" class="gpm-ndias" data-pep="' + escH(pep) + '"></td>'
+          + '<td style="' + td + '"><button data-aloj-acao="gpm-limpar" data-pep="' + escH(pep) + '" title="Apagar os dias desta obra" aria-label="Apagar os dias de ' + escH(pep) + '" style="' + mini + 'background:#fff5f5;color:#c53030;border-color:#fed7d7;">×</button></td></tr>';
+      }).join('');
+      return '<div style="border:1.5px solid #e2e8f0;border-radius:11px;padding:10px 12px;margin-top:10px;">'
+        + '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">'
+        + '<label style="display:flex;gap:8px;align-items:center;flex:1;min-width:220px;cursor:pointer;"><input type="checkbox" class="gpm-enc" data-chave="' + escH(g.chave) + '"' + (G.fora[g.chave] ? '' : ' checked') + '>'
+        + '<span><b style="color:#1a365d;">' + escH(g.nome) + '</b><br><span style="font-size:0.68rem;color:#a0aec0;font-weight:700;">' + escH(g.utd) + ' · ' + g.obras.length + (g.obras.length === 1 ? ' obra em aberto' : ' obras em aberto')
+        + ' · ' + nDias + ' com dias cadastrados</span></span></label>'
+        + '<div style="display:flex;flex-direction:column;gap:2px;align-items:flex-start;">'
+        + '<input type="text" class="gpm-cod" data-chave="' + escH(g.chave) + '" value="' + escH(codigoDe(g)) + '" aria-label="Equipe no GPM de ' + escH(g.nome) + '" placeholder="EQUIPE-UTD" style="' + inp + 'width:170px;">' + tag + '</div></div>'
+        + '<details data-chave="' + escH(g.chave) + '"' + (G.abertos[g.chave] ? ' open' : '') + ' style="margin-top:6px;"><summary style="cursor:pointer;font-size:0.74rem;font-weight:800;color:#2b6cb0;">Dias das obras</summary>'
+        + '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:0.74rem;margin-top:4px;">'
+        + '<thead><tr><th></th><th style="text-align:left;padding:4px 7px;font-size:0.62rem;color:#a0aec0;">OBRA</th><th style="text-align:left;padding:4px 7px;font-size:0.62rem;color:#a0aec0;">PREVISTO</th>'
+        + '<th style="text-align:left;padding:4px 7px;font-size:0.62rem;color:#a0aec0;">DE</th><th style="text-align:left;padding:4px 7px;font-size:0.62rem;color:#a0aec0;">ATÉ</th><th style="text-align:left;padding:4px 7px;font-size:0.62rem;color:#a0aec0;">DIAS</th><th></th></tr></thead>'
+        + '<tbody>' + obras + '</tbody></table></div></details></div>';
+    }).join('');
+    const vazio = !r.grupos.length ? '<div style="text-align:center;padding:30px 10px;color:#718096;font-weight:700;">Nenhuma obra em aberto com encarregado na planilha' + (mes ? ' de ' + mes : '') + (G.utd ? ' em ' + escH(G.utd) : '') + '.</div>' : '';
+    const btn = 'padding:10px 16px;border-radius:9px;font-family:\'Barlow\',sans-serif;font-size:0.82rem;font-weight:800;border:none;';
+    ov.innerHTML = '<div role="dialog" aria-modal="true" aria-label="Programação para o GPM" style="background:#fff;border-radius:16px;max-width:980px;width:100%;font-family:\'Barlow\',sans-serif;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,0.3);">'
+      + '<div style="padding:16px 22px;background:linear-gradient(135deg,#1a365d,#2c5282);color:#fff;display:flex;justify-content:space-between;align-items:center;gap:10px;">'
+      + '<div><div style="font-size:1rem;font-weight:800;">📄 Programação para o GPM</div><div style="font-size:0.74rem;opacity:0.85;margin-top:2px;">Cadastre os dias de cada obra' + (mes ? ' de ' + mes : '') + '. O arquivo imp_prog_obra.csv sai com uma linha por obra em cada dia.</div></div>'
+      + '<button data-aloj-acao="gpm-fechar" aria-label="Fechar" style="background:rgba(255,255,255,0.15);border:1px solid rgba(255,255,255,0.3);color:#fff;width:34px;height:34px;border-radius:10px;cursor:pointer;font-weight:800;">✕</button></div>'
+      + '<div style="padding:14px 22px;display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;border-bottom:1px solid #e2e8f0;">'
+      + '<label style="' + lbl + '">DATA PADRÃO<input type="date" id="gpm-data" value="' + escH(G.data) + '" title="Para as obras sem dias cadastrados" style="' + inp + '"></label>'
+      + '<label style="' + lbl + '">ESCALA<input type="text" id="gpm-escala" value="' + escH(G.escala) + '" style="' + inp + 'width:130px;"></label>'
+      + '<label style="' + lbl + '">INÍCIO<input type="time" id="gpm-ini" value="' + escH(G.ini) + '" style="' + inp + '"></label>'
+      + '<label style="' + lbl + '">FIM<input type="time" id="gpm-fim" value="' + escH(G.fim) + '" style="' + inp + '"></label>'
+      + '<label style="' + lbl + '">UTD<select id="gpm-utd" style="' + inp + '">' + opcoesUtd + '</select></label>'
+      + '<label style="display:flex;gap:6px;align-items:center;font-size:0.76rem;font-weight:700;color:#4a5568;cursor:pointer;padding-bottom:8px;"><input type="checkbox" id="gpm-uteis"' + (G.uteis ? ' checked' : '') + '> Só dias úteis (seg. a sex.)</label></div>'
+      + '<div style="padding:10px 22px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-bottom:1px solid #e2e8f0;font-size:0.74rem;font-weight:700;color:#4a5568;">'
+      + 'Para as obras marcadas: de <input type="date" id="gpm-lote-de" aria-label="Primeiro dia para as obras marcadas" style="' + inp + 'width:138px;">'
+      + ' até <input type="date" id="gpm-lote-ate" aria-label="Último dia para as obras marcadas" style="' + inp + 'width:138px;">'
+      + '<button data-aloj-acao="gpm-aplicar" style="' + mini + '">Aplicar</button>'
+      + '<span style="color:#cbd5e0;">|</span><button data-aloj-acao="gpm-usar-todas" style="' + mini + '">Usar as datas previstas da carteira</button></div>'
+      + '<div style="padding:12px 22px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid #e2e8f0;background:#f7fafc;">'
+      + '<div id="gpm-resumo" style="font-size:0.74rem;flex:1;min-width:260px;"></div>'
+      + '<div style="display:flex;gap:8px;flex-wrap:wrap;">'
+      + '<button id="gpm-salvar" data-aloj-acao="gpm-salvar" style="' + btn + 'background:#ebf8ff;color:#2b6cb0;border:1.5px solid #bee3f8;">💾 Salvar dias</button>'
+      + '<button id="gpm-baixar" data-aloj-acao="gpm-baixar" style="' + btn + 'background:linear-gradient(135deg,#1a365d,#2c5282);color:#fff;">⬇ Baixar imp_prog_obra.csv</button></div></div>'
+      + '<div style="padding:4px 22px 20px;">' + vazio + grupos
+      + (r.grupos.length ? '<div style="margin-top:14px;font-size:0.68rem;color:#a0aec0;font-weight:600;line-height:1.5;">Entram as obras em aberto (não energizadas, canceladas, retiradas nem paralisadas) com PEP e encarregado na planilha. '
+        + 'Os dias e os códigos digitados aqui ficam salvos para todos. Para corrigir de vez um código sugerido, preencha a coluna Código no Cadastro de Equipes.</div>' : '')
+      + '</div></div>';
+    ov.querySelectorAll('.gpm-ndias').forEach(el => contarObra(el.getAttribute('data-pep')));
+    resumoGPM();
+  }
+  function marcarPeriodo(pep, de, ate) {
+    if (de || ate) G.dias[pep] = { de: de || ate, ate: ate || de }; else delete G.dias[pep];
+    G.editados[pep] = true; G.sujo = true; G.msg = '';
+  }
+  function usarPrevisto(pep) {
+    const o = obraDoPep(pep);
+    if (!o || !isoValido(o.ini) || !isoValido(o.fim)) return;
+    marcarPeriodo(pep, o.ini, o.fim);
+    const de = document.querySelector('#mapa-gpm-overlay .gpm-de[data-pep="' + sel(pep) + '"]'), ate = document.querySelector('#mapa-gpm-overlay .gpm-ate[data-pep="' + sel(pep) + '"]');
+    if (de) de.value = o.ini;
+    if (ate) ate.value = o.fim;
+    contarObra(pep); resumoGPM();
+  }
+  function limparDias(pep) {
+    marcarPeriodo(pep, '', '');
+    document.querySelectorAll('#mapa-gpm-overlay [data-pep="' + sel(pep) + '"]').forEach(el => { if (el.type === 'date') el.value = ''; });
+    contarObra(pep); resumoGPM();
+  }
+  function aplicarLote(previstas) {
+    if (!G.r) return;
+    const de = (document.getElementById('gpm-lote-de') || {}).value || '', ate = (document.getElementById('gpm-lote-ate') || {}).value || '';
+    if (!previstas && !de && !ate) { G.msg = ''; resumoGPM(); return; }
+    let n = 0;
+    obrasMarcadas(G.r).forEach(x => {
+      const pep = campo(x.o.pep);
+      if (previstas) { if (isoValido(x.o.ini) && isoValido(x.o.fim)) { marcarPeriodo(pep, x.o.ini, x.o.fim); n++; } }
+      else { marcarPeriodo(pep, de, ate); n++; }
+    });
+    renderGPM();
+    G.msg = n ? (previstas ? 'Datas previstas aplicadas em ' + n + (n === 1 ? ' obra' : ' obras') : 'Período aplicado em ' + n + (n === 1 ? ' obra' : ' obras')) + '. Falta salvar.' : 'Nenhuma obra marcada com data prevista.';
+    resumoGPM();
+  }
+  async function baixarGPM() {
+    if (!G.r) return;
+    resumoGPM();
+    const bt = document.getElementById('gpm-baixar');
+    if (bt && bt.disabled) return;
+    const linhas = linhasGPM(G.r);
+    const csv = [GPM_CAB].concat(linhas.map(l => l.linha)).join('\r\n') + '\r\n';
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url; a.download = 'imp_prog_obra.csv';
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1500);
+    let salvou = true;
+    if (G.sujo) salvou = await salvarProg();          // o que foi para o arquivo fica cadastrado
+    G.msg = 'Arquivo gerado com ' + linhas.length + (linhas.length === 1 ? ' linha' : ' linhas') + (G.sujo || !salvou ? '. Os dias não foram salvos; tente “Salvar dias”.' : ' e dias salvos.');
+    resumoGPM();
   }
 
   // ---------- ações ----------
@@ -8678,10 +9147,20 @@ setTimeout(presenceInit, 1500);
     else if (acao === 'salvar') salvarForm();
     else if (acao === 'cancelar') { A.form = null; A.erro = ''; renderPainel(true); }
     else if (acao === 'fechar') fecharPainel();
+    else if (acao === 'gpm') { fecharPainel(); abrirGPM(); }
+    else if (acao === 'gpm-baixar') baixarGPM();
+    else if (acao === 'gpm-salvar') salvarProg();
+    else if (acao === 'gpm-usar') usarPrevisto(pep);
+    else if (acao === 'gpm-limpar') limparDias(pep);
+    else if (acao === 'gpm-aplicar') aplicarLote(false);
+    else if (acao === 'gpm-usar-todas') aplicarLote(true);
+    else if (acao === 'gpm-fechar') fecharGPM();
   });
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
+    const gpm = document.getElementById('mapa-gpm-overlay');
     if (A.marcando) pararDeMarcar(true);
+    else if (gpm && gpm.style.display !== 'none') fecharGPM();
     else if (painelAberto()) fecharPainel();
   });
 
@@ -8692,7 +9171,8 @@ setTimeout(presenceInit, 1500);
     renderPainel();
   };
   window.mapaAlojAbrirPainel = function () { abrirPainel(null); };
-  window.mapaAlojamentos = { calcular, lerLocal, mesmoNome, obraDaTurma, recarregar: () => { A.carregando = null; A.carregado = false; return carregar(); } };
+  window.mapaGpmAbrir = abrirGPM;
+  window.mapaAlojamentos = { calcular, lerLocal, pontos, mesmoEncarregado, encarregadosDoMes, gruposGPM, linhasGPM, diasEntre, G, recarregar: () => { A.carregando = null; A.carregado = false; return carregar(); } };
 })();
 </script>
 <script src="config.js?v=5"></script>
