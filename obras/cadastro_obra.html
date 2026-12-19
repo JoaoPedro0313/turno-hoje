@@ -169,6 +169,15 @@ body.sm-collapsed .sm-side:hover .sm-group-head{justify-content:flex-start;paddi
   text-transform:uppercase;margin-bottom:7px}
 .co-campo-inline .co-lbl{margin-bottom:0}
 .co-chips{display:flex;flex-wrap:wrap;gap:7px}
+/* ano dos botões de mês: ‹ 2027 › — cada aba fica salva como AAAA-MM */
+.co-ano{display:inline-flex;align-items:stretch;min-height:34px;border:1.5px solid #cfe3e2;border-radius:9px;
+  background:#fff;overflow:hidden;margin-right:5px}
+.co-ano button{display:flex;align-items:center;border:none;background:none;margin:0;padding:0 10px;cursor:pointer;
+  color:#0d7377;font-family:inherit;font-size:1.05rem;font-weight:900;line-height:1}
+.co-ano button:hover{background:#eef4f4}
+.co-ano b{display:flex;align-items:center;padding:0 2px;font-size:.82rem;font-weight:900;color:#12343b;
+  font-variant-numeric:tabular-nums}
+#co-gid-mes{color:#0d7377}
 
 /* painel de configuração */
 .co-config{margin-top:4px;padding:16px;background:#f8fafb;border:1px dashed #d8e2e6;border-radius:12px}
@@ -405,14 +414,14 @@ body.sm-collapsed .sm-side:hover .sm-group-head{justify-content:flex-start;paddi
             <input id="co-link" value="https://docs.google.com/spreadsheets/d/14ImbZb8-OCBp78jDtd0QFkSLrMG5vXA7tzrM-x6KQVo/edit?gid=1847275425">
           </div>
           <div class="co-f">
-            <label for="co-gid">Aba (gid) do mês selecionado</label>
+            <label for="co-gid">Aba (gid) de <span id="co-gid-mes">mês selecionado</span></label>
             <input id="co-gid" inputmode="numeric" placeholder="ex.: 1847275425">
           </div>
           <div class="co-f co-f-bt">
             <button class="co-bt teal" onclick="coSalvarAba()">💾 Salvar aba do mês</button>
           </div>
         </div>
-        <p class="co-dica">Abra a aba do mês na planilha, copie o número do <code>gid</code> da URL, cole aqui e salve. Fica guardado — depois é só clicar no botão do mês.</p>
+        <p class="co-dica">Abra a aba do mês na planilha, copie o número do <code>gid</code> da URL, cole aqui e salve. Fica guardado — depois é só clicar no botão do mês. Para outro ano, use ‹ › ao lado dos meses.</p>
       </div>
 
       <div id="co-status" class="co-status"></div>
@@ -578,7 +587,7 @@ var CO_SUPA='https://eqxejfoibebcbtsqymji.supabase.co';
 var CO_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVxeGVqZm9pYmViY2J0c3F5bWppIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE4NjUzMTEsImV4cCI6MjA4NzQ0MTMxMX0.lwf7_EJ6UchEOpzhW3cVKztxDGy78gaQblRvgiEwWh8';
 var CO_H={'apikey':CO_KEY,'Authorization':'Bearer '+CO_KEY,'Content-Type':'application/json'};
 var CO_MESES=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
-var CO_ANO=2026;
+var CO_ANO=new Date().getFullYear();   // ano mostrado nos botões de mês (‹ › troca); cada aba fica salva como 'AAAA-MM'
 // bases disponíveis
 // uf = estado aplicado ao escolher a base · fonte:'arquivo' = carteira vem de upload (.xlsx/.csv), não do Google
 // uf = contrato fixo da base: Irecê, Jacobina e Serrinha são OBRAS - BA; Aracaju é OBRAS-SE.
@@ -1009,12 +1018,21 @@ function coSelecionarBase(id){
 }
 function coNomeBase(id){ for(var i=0;i<CO_BASES.length;i++){ if(CO_BASES[i].id===id) return CO_BASES[i].nome; } return id; }
 
-function coPopularMeses(){
+// anoVisto = ano mostrado nos botões (‹ › troca). Sem ele, mostra o ano do mês selecionado.
+// Ao abrir a página, o mês selecionado é o mês de hoje, no ano de hoje.
+function coPopularMeses(anoVisto){
   var box=document.getElementById('co-mes-btns'); if(!box) return;
   var meses=coBaseObj().meses||{};
   var sel=coMesKey();
-  if(!sel){ var hoje=new Date(); sel=CO_ANO+'-'+('0'+(hoje.getMonth()+1)).slice(-2); document.getElementById('co-mes').value=sel; }
-  box.innerHTML=CO_MESES.map(function(nome,i){
+  if(!/^\d{4}-\d{2}$/.test(sel)){ var hoje=new Date(); sel=hoje.getFullYear()+'-'+('0'+(hoje.getMonth()+1)).slice(-2); document.getElementById('co-mes').value=sel; }
+  CO_ANO=anoVisto||(+sel.slice(0,4));
+  var lg=document.getElementById('co-gid-mes'); if(lg) lg.textContent=coNomeMes(sel);   // "Aba (gid) de Janeiro/2027"
+  box.innerHTML='<span class="co-ano">'
+      + '<button type="button" onclick="coMudarAno(-1)" title="Meses de '+(CO_ANO-1)+'" aria-label="Ano anterior">‹</button>'
+      + '<b>'+CO_ANO+'</b>'
+      + '<button type="button" onclick="coMudarAno(1)" title="Meses de '+(CO_ANO+1)+'" aria-label="Próximo ano">›</button>'
+    + '</span>'
+    + CO_MESES.map(function(nome,i){
     var k=CO_ANO+'-'+('0'+(i+1)).slice(-2);
     var tem=!!meses[k];
     var ativo=(k===sel);
@@ -1027,13 +1045,16 @@ function coPopularMeses(){
       + '</button>';
   }).join('');
 }
+// ‹ ›: só troca o ano mostrado; a carteira aberta continua a mesma até clicar num mês
+function coMudarAno(d){ coPopularMeses(CO_ANO+d); }
 function coSelecionarMes(k){
   document.getElementById('co-mes').value=k;
   var meses=coBaseObj().meses||{}; var gid=meses[k]||'';
   document.getElementById('co-gid').value=gid;
   coPopularMeses();
   if(gid){ coCarregar(); }
-  else { coSt('A base '+coNomeBase(coBaseId())+' não tem aba de '+coNomeMes(k)+' configurada. Clique em "⚙️ Configurar abas", cole o link e o gid, e salve.','#b9821c'); document.getElementById('co-config').style.display='block'; }
+  else { coLimparObras();   // não deixa as obras do mês anterior na prévia (nem no CSV) com este mês selecionado
+         coSt('A base '+coNomeBase(coBaseId())+' não tem aba de '+coNomeMes(k)+' configurada. Clique em "⚙️ Configurar abas", cole o link e o gid, e salve.','#b9821c'); document.getElementById('co-config').style.display='block'; }
 }
 function coMesMudou(){ coSelecionarMes(coMesKey()); }
 
